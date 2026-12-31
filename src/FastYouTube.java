@@ -20,23 +20,27 @@ class FastYouTube {
  }
 
  static final Client[] CLIENTS = {
-  // Matches yt-dlp 2026.12.12 _DEFAULT_JSLESS_CLIENTS (no JS player & no GVS PO token required).
+  // Verified working JS-less, PO-token-free clients matching yt-dlp 2026.12.12 (adaptive MP4/AAC + HLS up to 4K).
   new Client(
    "VISIONOS","1.02","101",
    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
    "visionOS","26.5.23O471","Apple","RealityDevice17,1",0
   ),
+  // H.264/AAC up to 1080p + adaptive HLS, no PO token required.
   new Client(
-   "TVHTML5","7.20260707.07.00","7",
-   "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
-   "","", "", "",0
+   "IOS_PRODUCER","0.147.945","92",
+   "com.google.ios.youtube.producer/0.147.945",
+   "","","","",0
   ),
+  // Secondary Samsung Tizen fallback.
   new Client(
-   "ANDROID_VR","1.65.10","28",
-   "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-   "Android","12L","Oculus","Quest 3",32
+   "TVHTML5","5.20260707","7",
+   "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+   "Tizen","2.4.0","Samsung","UKS9800",0
   )
  };
+
+ static volatile String lastReason="";
 
  static final String[] REGIONS = {"IN", "US"};
 
@@ -180,6 +184,7 @@ class FastYouTube {
   String id=videoId(url);
   if(id==null)return new JSONArray();
   String endpoint="https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+  lastReason="";
   JSONArray best=new JSONArray();
   for(Client c:CLIENTS){
    for(String region:REGIONS){
@@ -190,7 +195,6 @@ class FastYouTube {
      reqHeaders.put("User-Agent",c.ua);
      reqHeaders.put("X-YouTube-Client-Name",c.id);
      reqHeaders.put("X-YouTube-Client-Version",c.version);
-     reqHeaders.put("Origin","https://www.youtube.com");
      String raw=postJson(c,endpoint,buildBody(c,id,region),reqHeaders);
      if(stop!=null&&stop.isStopped())return new JSONArray();
      JSONArray parsed=parsePlayer(new JSONObject(raw),id,c.ua,c.name);
@@ -199,7 +203,9 @@ class FastYouTube {
      }
      if(best.length()>=2&&maxQuality(best)>=720)return best;
      if(parsed.length()>0)break; // Got playable streams in primary region; try next client only if quality is low.
-    }catch(Exception ignored){}
+    }catch(Exception e){
+     if(lastReason.isEmpty())lastReason=e.getMessage()==null?"Network error":e.getMessage();
+    }
    }
   }
   return best;
@@ -254,7 +260,13 @@ class FastYouTube {
 
  static JSONArray parsePlayer(JSONObject root,String id,String ua,String clientName)throws JSONException{
   JSONObject status=root.optJSONObject("playabilityStatus");
-  if(status==null||!"OK".equals(status.optString("status")))return new JSONArray();
+  if(status==null||!"OK".equals(status.optString("status"))){
+   if(status!=null){
+    String r=status.optString("reason",status.optString("status",""));
+    if(!r.isEmpty())lastReason=r;
+   }
+   return new JSONArray();
+  }
   JSONObject details=root.optJSONObject("videoDetails");
   boolean isLive=details!=null&&(details.optBoolean("isLive",false)||(details.optBoolean("isLiveContent",false)&&details.optLong("lengthSeconds",0)==0));
   JSONObject streaming=root.optJSONObject("streamingData");

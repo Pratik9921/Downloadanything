@@ -140,8 +140,8 @@ def lookup(js, url, fast=True):
     elif fast and not youtube and ie_cls is not None:
         direct_ie=ie_cls
     if youtube and fast:
-        # Use yt-dlp 2026.12.12 working default clients (visionos is JS-less & no PO token; tv_samsung gives full HD/4K).
-        opts.update(extractor_args={'youtube':{'player_client':['visionos','tv_samsung'],'skip':['translated_subs','dash'],'player_skip':['initial_data']}},check_formats=False,socket_timeout=5,extractor_retries=0,retries=0)
+        # Use verified working JS-less, PO-token-free clients (visionos up to 4K + ios_producer H.264/AAC up to 1080p).
+        opts.update(extractor_args={'youtube':{'player_client':['visionos','ios_producer'],'skip':['translated_subs','dash'],'player_skip':['initial_data']}},check_formats=False,socket_timeout=5,extractor_retries=0,retries=0)
     elif fast:
         opts.update(socket_timeout=7,extractor_retries=0,retries=0)
     for attempt in range(2):

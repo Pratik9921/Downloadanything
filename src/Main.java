@@ -76,19 +76,32 @@ public class Main extends Activity implements PlaybackService.Listener {
   +"v.addEventListener('ended',()=>{window.LocalClip&&window.LocalClip.onMediaPause();});"
   +"if(!v.paused&&v.currentTime>0)reportMedia(v,true);"
   +"});}catch(e){}};"
+  +"const cleanAds=()=>{try{"
+  +"stripOpenApp();"
+  +"document.querySelectorAll('iframe[src]').forEach(f=>{const s=(f.src||'').toLowerCase();"
+  +"if(/doubleclick|googlesyndication|exoclick|adsterra|propellerads|clickadu|popads|monetag|parimatch|1xbet|melbet|hilltopads|juicyads/.test(s))f.remove();});"
+  +"document.querySelectorAll('div,a').forEach(el=>{"
+  +"const st=getComputedStyle(el);if(st.position==='fixed'||st.position==='absolute'){"
+  +"const z=parseInt(st.zIndex,10)||0;const op=parseFloat(st.opacity);"
+  +"const r=el.getBoundingClientRect();"
+  +"if(z>=999&&op<0.15&&r.width>window.innerWidth*0.5&&r.height>window.innerHeight*0.4)el.remove();}"
+  +"});}catch(e){}};"
   +"if(!window.__lcNoPop){window.__lcNoPop=1;window.open=function(u){try{if(u&&window.LocalClip)window.LocalClip.openLink(String(u));}catch(e){}return null;};}"
   +"document.addEventListener('click',e=>{try{"
   +"const a=e.target&&e.target.closest?e.target.closest('a[href]'):null;"
-  +"if(!a)return;const href=a.href||'';"
-  +"if((a.target==='_blank'||a.target==='_new')&&/^https?:\\/\\//.test(href)){"
-  +"e.preventDefault();e.stopPropagation();window.LocalClip&&window.LocalClip.openLink(href);}"
+  +"if(!a)return;const href=(a.href||'').toLowerCase();"
+  +"if(/parimatch|1xbet|melbet|mostbet|dafabet|clickadu|exoclick|adsterra|propellerads|popads|popcash|monetag|onclkds|highperformanceformat|profitablegate|effectivegate/.test(href)){"
+  +"e.preventDefault();e.stopPropagation();return;}"
+  +"if((a.target==='_blank'||a.target==='_new')&&/^https?:\\/\\//.test(a.href||'')){"
+  +"e.preventDefault();e.stopPropagation();window.LocalClip&&window.LocalClip.openLink(a.href);}"
   +"}catch(err){}},true);"
-  +"const wrap=fn=>function(){const r=fn.apply(this,arguments);setTimeout(()=>{sendUrl();hookVideos();stripOpenApp();},70);return r;};"
+  +"try{new MutationObserver(()=>cleanAds()).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}"
+  +"const wrap=fn=>function(){const r=fn.apply(this,arguments);setTimeout(()=>{sendUrl();hookVideos();cleanAds();},70);return r;};"
   +"history.pushState=wrap(history.pushState);history.replaceState=wrap(history.replaceState);"
-  +"window.addEventListener('popstate',()=>{sendUrl();hookVideos();stripOpenApp();});"
-  +"window.addEventListener('hashchange',()=>{sendUrl();hookVideos();stripOpenApp();});"
-  +"setInterval(()=>{sendUrl();hookVideos();stripOpenApp();},700);"
-  +"sendUrl();hookVideos();stripOpenApp();})();";
+  +"window.addEventListener('popstate',()=>{sendUrl();hookVideos();cleanAds();});"
+  +"window.addEventListener('hashchange',()=>{sendUrl();hookVideos();cleanAds();});"
+  +"setInterval(()=>{sendUrl();hookVideos();cleanAds();},650);"
+  +"sendUrl();hookVideos();cleanAds();})();";
 
  // Service binding
  PlaybackService player;
@@ -107,7 +120,7 @@ public class Main extends Activity implements PlaybackService.Listener {
 
  // State
  volatile boolean blocking=true;
- boolean thirdParty, filling, dockVisible, pulseActive, webMode, watchOpen, watchFullscreen, inPip, controlsShown=true;
+ boolean thirdParty, filling, dockVisible, pulseActive, webMode, allowWebYouTube, watchOpen, watchFullscreen, inPip, controlsShown=true;
  int blocked, index, waiting, activeNav, activeChipIdx, savedFeedPos, savedFeedTop;
  long lookupStart, lastElapsedMs, browserTicket;
  String currentCategory="Home", currentQuery="", activeVideoUrl="", activePageUrl="", activeMediaSrc="", lastLoadedUrl="", clipOffer="", lastOfferedClip="";
@@ -1067,6 +1080,7 @@ public class Main extends Activity implements PlaybackService.Listener {
 
  void exitWebMode(){
   webMode=false;
+  allowWebYouTube=false;
   webHost.setVisibility(View.GONE);
   floatBackBtn.setVisibility(View.GONE);
   floatMenuBtn.setVisibility(View.GONE);
@@ -1387,7 +1401,7 @@ public class Main extends Activity implements PlaybackService.Listener {
      String up="https://"+raw.substring(7);if(Links.valid(up))view.loadUrl(up);return true;
     }
     String ytId=FastYouTube.videoId(raw);
-    if(ytId!=null&&r.isForMainFrame()){
+    if(ytId!=null&&r.isForMainFrame()&&!allowWebYouTube){
      openVideo(new YouTubeApi.FeedItem(ytId,"Loading video…","","","","","",FastYouTube.thumbUrl(ytId),"",false,false));
      return true;
     }
@@ -1395,9 +1409,12 @@ public class Main extends Activity implements PlaybackService.Listener {
    }
    public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest r){
     Uri u=r.getUrl();
-    if(blocking&&!r.isForMainFrame()&&u!=null&&Filters.blocked(u.getHost(),u.getPath(),pageHost.get())){
-     runOnUiThread(()->{blocked++;updateAdBadge();});
-     return new WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0]));
+    if(blocking&&u!=null){
+     String h=u.getHost(),p=u.getPath();
+     if(Links.ad(h,p)||(!r.isForMainFrame()&&Filters.blocked(h,p,pageHost.get()))){
+      runOnUiThread(()->{blocked++;updateAdBadge();});
+      return new WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0]));
+     }
     }
     return null;
    }
@@ -1563,7 +1580,11 @@ public class Main extends Activity implements PlaybackService.Listener {
     applyItems(items);
     int choice=waiting;waiting=0;
     if(!found.isEmpty()){showResult();pop(dockDownload);if(choice!=0)saveChoice(choice);}
-    else{dockTitle.setText("Tap ⟳ to retry");dockStatus.setText("No playable stream found");dockDownload.setText("Retry");}
+    else{
+     dockTitle.setText("Tap ⟳ to retry");
+     dockStatus.setText(FastYouTube.lastReason.isEmpty()?"No playable stream found":FastYouTube.lastReason);
+     dockDownload.setText("Retry");
+    }
    });
   },"LC-Fetch").start();
  }
