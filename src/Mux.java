@@ -16,18 +16,28 @@ final class Mux {
   }
   throw new IOException("Missing "+prefix+" track");
  }
+ static void check(File file)throws IOException{
+  MediaExtractor e=new MediaExtractor();
+  try{
+   e.setDataSource(file.getAbsolutePath());
+   verifyTracks(e);
+  }finally{e.release();}
+ }
  static void check(ContentResolver r,Uri uri)throws IOException{
   try(ParcelFileDescriptor fd=r.openFileDescriptor(uri,"r")){
    MediaExtractor e=new MediaExtractor();
    try{
     e.setDataSource(fd.getFileDescriptor());
-    for(String type:new String[]{"video/","audio/"}){
-     int t=track(e,type);e.selectTrack(t);
-     e.seekTo(0,MediaExtractor.SEEK_TO_CLOSEST_SYNC);
-     if(e.getSampleSize()<=0)throw new IOException("Empty track");
-     e.unselectTrack(t);
-    }
+    verifyTracks(e);
    }finally{e.release();}
+  }
+ }
+ private static void verifyTracks(MediaExtractor e)throws IOException{
+  for(String type:new String[]{"video/","audio/"}){
+   int t=track(e,type);e.selectTrack(t);
+   e.seekTo(0,MediaExtractor.SEEK_TO_CLOSEST_SYNC);
+   if(e.getSampleSize()<=0)throw new IOException("Empty track");
+   e.unselectTrack(t);
   }
  }
  static void write(ContentResolver r,Uri uri,File video,File audio,Transfer job)throws Exception{
@@ -44,6 +54,9 @@ final class Mux {
      int n=track(e,k==0?"video/":"audio/");
      e.selectTrack(n);
      MediaFormat f=e.getTrackFormat(n);
+     String mime=f.getString(MediaFormat.KEY_MIME);
+     if(k==1&&(mime==null||!mime.equals("audio/mp4a-latm")))throw new IOException("Audio conversion required");
+     if(k==0&&mime!=null&&(mime.contains("vp8")||mime.contains("vp9")||mime.contains("av01")))throw new IOException("Codec requires FFmpeg");
      if(k==0&&f.containsKey(MediaFormat.KEY_ROTATION))mux.setOrientationHint(f.getInteger(MediaFormat.KEY_ROTATION));
      target[k]=mux.addTrack(f);
     }

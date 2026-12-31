@@ -91,8 +91,9 @@ public class Main extends Activity {
   home=new ScrollView(this);home.setVerticalScrollBarEnabled(false);outer.addView(home,new LinearLayout.LayoutParams(-1,0,1));
   library=new LibraryPage(this);outer.addView(library,new LinearLayout.LayoutParams(-1,0,1));
   root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(0,dp(8),0,dp(14));home.addView(root);
-  new Thread(()->{try(java.io.InputStream input=getAssets().open("domains.txt")){Links.load(input);}catch(Exception ignored){}
-   try(java.io.InputStream input=getAssets().open("easylist.txt")){Filters.load(input);}catch(Exception e){android.util.Log.w("LocalClip","Filters not loaded");}}).start();
+  Thread filterLoader=new Thread(()->{try(java.io.InputStream input=getAssets().open("domains.txt")){Links.load(input);}catch(Exception ignored){}
+   try(java.io.InputStream input=getAssets().open("easylist.txt")){Filters.load(input);}catch(Exception e){android.util.Log.w("LocalClip","Filters not loaded");}});
+  filterLoader.setPriority(Thread.MIN_PRIORITY);filterLoader.start();
   dash=row();dash.setBackground(blend(0xff22376a,0xff103438));dash.setPadding(dp(12),dp(10),dp(4),dp(10));
   LinearLayout words=new LinearLayout(this);words.setOrientation(LinearLayout.VERTICAL);
   heading=label("Save a video",23,ink);heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);words.addView(heading);
@@ -133,8 +134,8 @@ public class Main extends Activity {
   tab(false);job.post(refresh);
   toggle.setOnCheckedChangeListener((b,on)->{blocking=on;getPreferences(0).edit().putBoolean("block",on).apply();if(web!=null)scan();else counter();});
   clear();
-  url.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int b,int c){} public void onTextChanged(CharSequence t,int a,int b,int c){paste.setText(t.length()>0?"Clear":"Paste");clear();String input=t.toString().trim();if(c>1&&Links.valid(input)&&(Links.mp4(input)||!Links.platform(input).isEmpty()||Links.publicPage(input)))url.postDelayed(autoLookup,"YouTube".equals(Links.platform(input))?0:350);} public void afterTextChanged(android.text.Editable t){}});
-  new Thread(()->{try{Resolver.warm(getApplicationContext());}catch(Exception ignored){}}).start();
+  url.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int b,int c){} public void onTextChanged(CharSequence t,int a,int b,int c){paste.setText(t.length()>0?"Clear":"Paste");if(filling)return;clear();String input=Links.extractUrl(t);if(c>1&&Links.valid(input)&&(Links.mp4(input)||!Links.platform(input).isEmpty()||Links.publicPage(input))){long delay=!Links.platform(input).isEmpty()||Links.mp4(input)?0:150;if(delay==0)autoLookup.run();else url.postDelayed(autoLookup,delay);}} public void afterTextChanged(android.text.Editable t){}});
+  Resolver.warmAsync(this);
   if(Intent.ACTION_SEND.equals(getIntent().getAction()))fill(getIntent().getCharSequenceExtra(Intent.EXTRA_TEXT));
  }
  TextView job,video; LinearLayout shortcuts;
@@ -200,7 +201,8 @@ public class Main extends Activity {
   try{startForegroundService(new Intent(this,AudioJob.class).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra("headers",h).putExtra("dedicated",dedicated||hls).putExtra("hls",hls));}
   catch(Exception e){toast("Unable to start conversion. Keep LocalClip open and retry.");}
  }
- void fill(CharSequence s){if(s==null)return;clear();String a=s.toString().trim();int pos=a.indexOf("https://");if(pos>=0)a=a.substring(pos).split("\\s+")[0];url.setText(a);url.setSelection(a.length());}
+ boolean filling;
+ void fill(CharSequence s){if(s==null)return;String a=Links.extractUrl(s);filling=true;try{url.setText(a);url.setSelection(a.length());}finally{filling=false;}if(Links.valid(a)&&(Links.mp4(a)||!Links.platform(a).isEmpty()||Links.publicPage(a)))scan(0,false);else clear();}
  void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
  void counter(){count.setText(blocking?blocked+" blocked  ·  In-app only":"Off");}
  int waiting;
@@ -237,7 +239,8 @@ public class Main extends Activity {
  }
  void pendingStatus(){
   long seconds=(android.os.SystemClock.elapsedRealtime()-lookupStart)/1000;
-  status.setText("Checking "+checking+"  •  "+seconds+"s"+(waiting==0?"":(waiting==1?"  •  Video":"  •  MP3")+" queued. Tap again to cancel."));
+  String phase=seconds==0?"Starting check…":"Checking "+checking+"  •  "+seconds+"s";
+  status.setText(phase+(waiting==0?"":(waiting==1?"  •  Video":"  •  MP3")+" queued. Tap again to cancel."));
  }
  void saveChoice(int type){
   if(type==1){download();return;}
@@ -270,6 +273,11 @@ public class Main extends Activity {
   status.setText(specs(index)+(split?"   •   Audio included automatically":""));
  }
  void add(String u){if(!Links.valid(u)||(blocking&&Links.ad(Links.host(u),Uri.parse(u).getPath()))||found.contains(u)||found.size()>=40)return;found.add(u);showResult();}
+ void addHls(String u){
+  if(!Links.valid(u)||(blocking&&Links.ad(Links.host(u),Uri.parse(u).getPath()))||found.contains(u)||found.size()>=40)return;
+  try{info.put(u,new JSONObject().put("url",u).put("label","HLS").put("title","Stream video").put("hls",true).put("verify",true));}catch(JSONException ignored){}
+  found.add(u);showResult();
+ }
  void social(String input,String platform,boolean fresh){
   Resolver task=new Resolver();resolver=task;checking=platform;lookupStart=android.os.SystemClock.elapsedRealtime();looking.setVisibility(0);
   pendingStatus();
@@ -302,7 +310,7 @@ public class Main extends Activity {
  }
  void scan(){scan(0,true);}
  void scan(int choice,boolean fresh){
-  String input=url.getText().toString().trim();clear();if(input.isEmpty()){status.setText("Paste a public video link first.");return;}
+  String input=Links.extractUrl(url.getText());clear();if(input.isEmpty()){status.setText("Paste a public video link first.");return;}
   if(!input.contains("://"))input="https://"+input;
   if(!Links.valid(input)){status.setText("Enter a valid public https:// link.");return;}
   getSystemService(InputMethodManager.class).hideSoftInputFromWindow(url.getWindowToken(),0);url.clearFocus();
@@ -322,7 +330,8 @@ public class Main extends Activity {
   find.setVisibility(0);
   browserStatus();
   final WebView w=new WebView(this);web=w;root.addView(w,root.indexOfChild(footer),new LinearLayout.LayoutParams(-1,Math.max(dp(370),getResources().getDisplayMetrics().heightPixels*2/3)));
-  WebSettings s=w.getSettings();s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+  WebSettings s=w.getSettings();s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setMediaPlaybackRequiresUserGesture(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+  String ua=s.getUserAgentString();if(ua!=null&&ua.contains("; wv"))s.setUserAgentString(ua.replace("; wv",""));
   CookieManager.getInstance().setAcceptThirdPartyCookies(w,thirdParty);
   final java.util.concurrent.atomic.AtomicReference<String> page=new java.util.concurrent.atomic.AtomicReference<>(Links.host(input));
   s.setSupportMultipleWindows(true);
@@ -339,6 +348,9 @@ public class Main extends Activity {
    }
   });
   w.setWebChromeClient(new WebChromeClient(){
+   public android.graphics.Bitmap getDefaultVideoPoster(){
+    android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(1,1,android.graphics.Bitmap.Config.ARGB_8888);b.eraseColor(bg);return b;
+   }
    public void onShowCustomView(View view,CustomViewCallback callback){
     if(web!=w||fullscreen!=null){callback.onCustomViewHidden();return;}
     fullscreen=view;fullscreenDone=callback;view.setBackgroundColor(0xff000000);
@@ -363,7 +375,12 @@ public class Main extends Activity {
      runOnUiThread(()->{if(web==w){blocked++;counter();}});
      return new WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0]));
     }
-    String link=r.getUrl().toString();if("GET".equals(r.getMethod())&&Links.mp4(link))runOnUiThread(()->{if(web==w)add(link);});return null;
+    String link=r.getUrl().toString();
+    if("GET".equals(r.getMethod())){
+     if(Links.mp4(link))runOnUiThread(()->{if(web==w)add(link);});
+     else if(Links.hls(link))runOnUiThread(()->{if(web==w)addHls(link);});
+    }
+    return null;
    }
    public void onReceivedError(WebView view,WebResourceRequest r,WebResourceError e){if(web==w&&r.isForMainFrame()&&found.isEmpty())status.setText("Page unavailable. Check the link or your connection.");}
   });
@@ -422,6 +439,6 @@ public class Main extends Activity {
   }catch(Exception e){toast("Could not start download. Try again.");}
  }
  protected void onPause(){if(web!=null)web.onPause();if(waiting!=0){waiting=0;if(web!=null)browserStatus();else pendingStatus();}super.onPause();}
- protected void onResume(){super.onResume();if(web!=null)web.onResume();if(library.getVisibility()==0)library.load();}
+ protected void onResume(){super.onResume();Resolver.warmAsync(this);if(web!=null)web.onResume();if(library.getVisibility()==0)library.load();}
  protected void onDestroy(){job.removeCallbacks(refresh);library.pool.shutdownNow();clear();super.onDestroy();}
 }

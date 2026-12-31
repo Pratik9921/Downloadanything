@@ -50,12 +50,47 @@ final class Segments {
   };
   t.get(url,headers,list,"Playlist");
   List<String> urls=parts(url,list.toString("UTF-8"));
-  for(int i=0;i<urls.size();i++){
-   t.waitForResume();
-   t.percent=(int)(100L*i/urls.size());
-   t.message="Downloading  ·  "+(i+1)+" of "+urls.size();
-   t.get(urls.get(i),headers,dest,"Segment");
+  int total=urls.size();
+  if(total<=3){
+   for(int i=0;i<total;i++){
+    t.waitForResume();
+    t.percent=(int)(100L*i/total);
+    t.message="Downloading  ·  "+(i+1)+" of "+total;
+    t.get(urls.get(i),headers,dest,"Segment");
+   }
+   dest.flush();
+   return;
   }
+  int batchSize=4;
+  java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newFixedThreadPool(batchSize);
+  java.util.concurrent.atomic.AtomicInteger completed=new java.util.concurrent.atomic.AtomicInteger();
+  try{
+   for(int start=0;start<total;start+=batchSize){
+    t.waitForResume();
+    int end=Math.min(total,start+batchSize);
+    List<java.util.concurrent.Future<byte[]>> futures=new ArrayList<>(end-start);
+    for(int i=start;i<end;i++){
+     final String partUrl=urls.get(i);
+     futures.add(pool.submit(()->{
+      t.waitForResume();
+      ByteArrayOutputStream buf=new ByteArrayOutputStream(65536);
+      t.get(partUrl,headers,buf,"Segment");
+      int done=completed.incrementAndGet();
+      t.percent=(int)(100L*done/total);
+      t.message="Downloading  ·  "+done+" of "+total;
+      return buf.toByteArray();
+     }));
+    }
+    for(java.util.concurrent.Future<byte[]> f:futures){
+     try{dest.write(f.get());}
+     catch(java.util.concurrent.ExecutionException e){
+      Throwable cause=e.getCause();
+      if(cause instanceof Exception)throw (Exception)cause;
+      throw new IOException("Segment download failed");
+     }
+    }
+   }
+  }finally{pool.shutdownNow();}
   dest.flush();
  }
 }

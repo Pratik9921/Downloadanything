@@ -57,17 +57,20 @@ class Resolver {
    return script;
   }finally{tmp.delete();}
  }
- private static final LinkedHashMap<String,String> recent=new LinkedHashMap<>();
+ private static final LinkedHashMap<String,String> recent=new LinkedHashMap<>(32,0.75f,true);
  private static final Map<String,Long> expiry=new HashMap<>();
  static synchronized JSONArray cached(String url)throws JSONException{
-  if(!recent.containsKey(url)||android.os.SystemClock.elapsedRealtime()>=expiry.get(url))return null;
+  Long until=expiry.get(url);
+  if(until==null||!recent.containsKey(url)||android.os.SystemClock.elapsedRealtime()>=until){
+   recent.remove(url);expiry.remove(url);return null;
+  }
   return new JSONArray(recent.get(url));
  }
  static synchronized void remember(String url,JSONArray data){
   if(data.length()==0)return;
   recent.put(url,data.toString());
-  expiry.put(url,android.os.SystemClock.elapsedRealtime()+(url.startsWith("https://www.youtube.com/watch?v=")?600000:120000));
-  if(recent.size()>6){String first=recent.keySet().iterator().next();recent.remove(first);expiry.remove(first);}
+  expiry.put(url,android.os.SystemClock.elapsedRealtime()+(url.startsWith("https://www.youtube.com/watch?v=")?600000:180000));
+  while(recent.size()>24){String first=recent.keySet().iterator().next();recent.remove(first);expiry.remove(first);}
  }
  private static final Object lock=new Object();
  private static Process server;
@@ -91,7 +94,7 @@ class Resolver {
   long ticket=generation;
   idle=timer.schedule(()->{
    synchronized(lock){if(ticket==generation)retire();}
-  },120,TimeUnit.SECONDS);
+  },300,TimeUnit.SECONDS);
  }
  // Caller must hold lock.
  private static void ensureServer(Context c)throws Exception{
@@ -104,7 +107,8 @@ class Resolver {
   ProcessBuilder b=new ProcessBuilder(bin+"/libpython.so","-u",script.getAbsolutePath(),bin+"/libqjs.so");
   b.directory(dir);
   Map<String,String> env=b.environment();
-  env.put("LOCALCLIP_CACHE",new File(c.getCacheDir(),"resolver").getPath());env.put("HOME",dir.toString());env.put("PYTHONHOME",dir+"/usr");env.put("PYTHONUTF8","1");
+  File cacheDir=new File(c.getCacheDir(),"resolver");cacheDir.mkdirs();
+  env.put("LOCALCLIP_CACHE",cacheDir.getPath());env.put("HOME",dir.toString());env.put("PYTHONHOME",dir+"/usr");env.put("PYTHONUTF8","1");
   env.put("LD_LIBRARY_PATH",dir+"/usr/lib");env.put("SSL_CERT_FILE",dir+"/usr/etc/tls/cert.pem");env.put("TMPDIR",c.getCacheDir().toString());
   // Never forward external stderr to Logcat. It can include URLs and cookies.
   b.redirectError(new File("/dev/null"));
@@ -119,37 +123,48 @@ class Resolver {
    catch(Exception e){retire();Log.w("LocalClip","Resolver warm-up failed");}
   }
  }
+ static void warmAsync(Context c){
+  final Context app=c.getApplicationContext();
+  timer.execute(()->warm(app));
+ }
  JSONArray find(Context c,String url,boolean fresh)throws Exception{
   if(stopped||!Links.valid(url))return new JSONArray();
   JSONArray hit=fresh?null:cached(url);
-  if(hit!=null)return hit;
+  if(hit!=null){Log.d("LocalClip","Resolver cache hit results="+hit.length());return hit;}
+  boolean killed=false;
+  JSONArray result=new JSONArray();
   synchronized(lock){
-   if(stopped)return new JSONArray();
+   if(stopped)return result;
    long start=android.os.SystemClock.elapsedRealtime();
+   boolean youtube=url.startsWith("https://www.youtube.com/watch?v=");
+   long limitSec=youtube?35:25;
+   Process used=null;
    try{
     ensureServer(c);
-    Process p=server;process=p;
-    ScheduledFuture<?> timeout=timer.schedule(()->p.destroyForcibly(),65,TimeUnit.SECONDS);
+    if(stopped)return result;
+    Process p=server;used=p;process=p;
+    ScheduledFuture<?> timeout=timer.schedule(()->p.destroyForcibly(),limitSec,TimeUnit.SECONDS);
     try{
-     if(stopped)return new JSONArray();
+     if(stopped)return result;
      requests.write(url);requests.newLine();requests.flush();
      String line=replies.readLine();
      if(line==null||line.length()>1000000)throw new IOException("Resolver stopped");
      JSONArray items=new JSONArray(line);
      if(!stopped){
       remember(url,items);
-      Log.d("LocalClip","Resolver results="+items.length()+" elapsedMs="+(android.os.SystemClock.elapsedRealtime()-start));
+      Log.d("LocalClip","Resolver results="+items.length()+" elapsedMs="+(android.os.SystemClock.elapsedRealtime()-start)+" yt="+youtube);
      }
-     return items;
+     result=items;
     }finally{timeout.cancel(false);process=null;}
    }catch(Exception e){
-    retire();
-    if(!stopped)Log.w("LocalClip","Resolver unavailable or timed out");
-    return new JSONArray();
+    if(used!=null&&used==server){retire();killed=true;}
+    if(!stopped)Log.w("LocalClip","Resolver unavailable or timed out elapsedMs="+(android.os.SystemClock.elapsedRealtime()-start));
    }finally{
-    if(stopped)retire();
+    if(stopped&&used!=null&&used==server){retire();killed=true;}
     else if(server!=null)scheduleIdle();
    }
   }
+  if(killed)warmAsync(c);
+  return result;
  }
 }

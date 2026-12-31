@@ -20,6 +20,19 @@ class SegmentTest {
   ByteArrayOutputStream out=new ByteArrayOutputStream();
   Segments.fetch(test,base,new HashMap<>(),out);
   assert out.toString("UTF-8").equals("012");
+  String multi="#EXTM3U\n#EXTINF:2,\n0.ts\n#EXTINF:2,\n1.ts\n#EXTINF:2,\n2.ts\n#EXTINF:2,\n3.ts\n#EXTINF:2,\n4.ts\n#EXT-X-ENDLIST";
+  List<String> multiUrls=Segments.parts(base,multi);
+  Transfer multiTest=new Transfer(){
+   void get(String u,Map<String,String> headers,OutputStream dest,String label)throws Exception{
+    if(u.equals(base)){dest.write(multi.getBytes("UTF-8"));return;}
+    int idx=multiUrls.indexOf(u);
+    if(idx%2==0)Thread.sleep(30);
+    dest.write((""+idx).getBytes("UTF-8"));
+   }
+  };
+  ByteArrayOutputStream multiOut=new ByteArrayOutputStream();
+  Segments.fetch(multiTest,base,new HashMap<>(),multiOut);
+  assert multiOut.toString("UTF-8").equals("01234"):multiOut.toString("UTF-8");
   System.out.println("Generic routing, playlist assembly and unsupported stream checks passed");
  }
 }

@@ -10,7 +10,22 @@ class Links {
   }catch(Exception e){return false;}
  }
  static boolean mp4(String u){
-  return valid(u) && URI.create(u).getPath().toLowerCase(Locale.ROOT).endsWith(".mp4");
+  if(!valid(u))return false;
+  String path=URI.create(u).getPath();
+  return path!=null&&path.toLowerCase(Locale.ROOT).endsWith(".mp4");
+ }
+ static boolean hls(String u){
+  if(!valid(u))return false;
+  String path=URI.create(u).getPath();
+  return path!=null&&path.toLowerCase(Locale.ROOT).endsWith(".m3u8");
+ }
+ static String extractUrl(CharSequence s){
+  if(s==null)return "";
+  String a=s.toString().trim();
+  int pos=a.indexOf("https://");
+  if(pos<0)pos=a.indexOf("HTTPS://");
+  if(pos>=0)a=a.substring(pos).split("\\s+")[0].replaceAll("[.,);\\]}>\"']+$","");
+  return a;
  }
  static String host(String u){return valid(u)?URI.create(u).getHost().toLowerCase(Locale.ROOT).replaceFirst("\\.$",""):"";}
  static boolean is(String h,String d){return h.equals(d)||h.endsWith("."+d);}
@@ -19,22 +34,44 @@ class Links {
   return h.contains(".")&&!h.matches("[0-9.]+")&&!is(h,"localhost")&&!is(h,"local")&&!is(h,"internal")&&!is(h,"lan");
  }
  static String videoLink(String u){
-  if(!"YouTube".equals(platform(u)))return cleanReel(u);
+  String p=platform(u);
+  if(!"YouTube".equals(p))return cleanReel(u,p);
   URI uri=URI.create(u);
-  String path=uri.getRawPath(),id=null;
-  if(is(host(u),"youtu.be")&&path.startsWith("/"))id=path.substring(1);
-  else if(path.matches("/(shorts|embed|live)/[a-zA-Z0-9_-]{11}/?"))id=path.split("/")[2];
+  String path=uri.getRawPath()==null?"":uri.getRawPath(),id=null;
+  if(is(host(u),"youtu.be")&&path.startsWith("/"))id=path.replaceAll("^/+|/+$","");
+  else if(path.matches("/(shorts|embed|live|v)/[a-zA-Z0-9_-]{11}/?"))id=path.split("/")[2];
   else if(path.equals("/watch")&&uri.getRawQuery()!=null){
    for(String part:uri.getRawQuery().split("&"))if(part.startsWith("v=")){id=part.substring(2);break;}
   }
   if(id==null||!id.matches("[a-zA-Z0-9_-]{11}"))return u;
   return "https://www.youtube.com/watch?v="+id;
  }
- static String cleanReel(String u){
-  if(!"Instagram".equals(platform(u)))return u;
-  String path=URI.create(u).getRawPath();
-  if(!path.matches("/(?:reel|reels|p)/[A-Za-z0-9_-]+/?"))return u;
-  return "https://www.instagram.com"+path+(path.endsWith("/")?"":"/");
+ static String cleanReel(String u){return cleanReel(u,platform(u));}
+ static String cleanReel(String u,String p){
+  if("Instagram".equals(p)){
+   String path=URI.create(u).getRawPath();
+   if(path!=null&&path.matches("/(?:reel|reels|p|tv)/[A-Za-z0-9_-]+/?"))
+    return "https://www.instagram.com"+path+(path.endsWith("/")?"":"/");
+  }
+  if(p.isEmpty())return u;
+  try{
+   URI uri=URI.create(u);
+   String q=uri.getRawQuery();
+   if(q==null||q.isEmpty())return u;
+   StringBuilder kept=new StringBuilder();
+   boolean changed=false;
+   for(String part:q.split("&")){
+    int eq=part.indexOf('=');
+    String key=(eq>0?part.substring(0,eq):part).toLowerCase(Locale.ROOT);
+    if(key.startsWith("utm_")||key.equals("igsh")||key.equals("igshid")||key.equals("fbclid")||key.equals("si")||key.equals("feature")||key.equals("ref_src")||key.equals("ref_url")){
+     changed=true;continue;
+    }
+    if(kept.length()>0)kept.append('&');
+    kept.append(part);
+   }
+   if(!changed)return u;
+   return new URI(uri.getScheme(),uri.getRawAuthority(),uri.getRawPath(),kept.length()==0?null:kept.toString(),null).toASCIIString();
+  }catch(Exception e){return u;}
  }
  static String platform(String u){
   String h=host(u);
