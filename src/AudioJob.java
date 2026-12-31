@@ -11,6 +11,7 @@ import java.nio.*;
 import org.json.JSONObject;
 
 public class AudioJob extends Service {
+ static volatile Uri saved;
  static volatile String status="";
  static volatile boolean busy,cancel;
  private NotificationManager manager;
@@ -24,7 +25,7 @@ public class AudioJob extends Service {
   if(busy)return START_NOT_STICKY;
   manager=getSystemService(NotificationManager.class);
   manager.createNotificationChannel(new NotificationChannel(channel,"MP3 conversion",NotificationManager.IMPORTANCE_LOW));
-  status="Opening audio…";startForeground(92,notice(status),Build.VERSION.SDK_INT>=35?android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING:android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);busy=true;cancel=false;
+  saved=null;status="Opening audio…";startForeground(92,notice(status),Build.VERSION.SDK_INT>=35?android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING:android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);busy=true;cancel=false;
   new Thread(()->{
    Uri target=null;String result="Conversion failed. Try a downloaded video.";
    try{
@@ -36,7 +37,7 @@ public class AudioJob extends Service {
     if(cancel)throw new InterruptedException();
     v.clear();v.put("is_pending",0);
     if(getContentResolver().update(target,v,null,null)!=1)throw new IOException();
-    target=null;result="Saved in Downloads/LocalClip  •  "+name;
+    saved=target;target=null;result="MP3 saved";
    }catch(UnsupportedOperationException e){result="Choose a video with a mono or stereo audio track.";}
    catch(Exception|LinkageError e){if(cancel)result="Conversion cancelled";else if(e instanceof LinkageError)result="MP3 encoder unavailable on this phone.";}
    finally{

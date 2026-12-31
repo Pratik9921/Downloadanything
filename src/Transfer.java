@@ -7,6 +7,7 @@ import javax.net.ssl.SSLException;
 
 class Transfer {
  volatile boolean paused,cancelled;
+ volatile int percent=-1;
  volatile String message="";
  private volatile boolean failed;
  private final long[] totals={-1,-1}, offsets={0,0};
@@ -41,6 +42,7 @@ class Transfer {
   long size=totals[0];
   if(tracks==2)size=size>0&&totals[1]>0?size+totals[1]:-1;
   double rate=(bytes-lastBytes)/elapsed/1000000;
+  percent=size>0?Math.min(100,(int)(bytes*100.0/size)):-1;
   String pct=size>0?Math.min(100,(int)(bytes*100.0/size))+"%  ·  ":"";
   message=pct+String.format(Locale.US,"%.1f MB  ·  %.2f MB/s",bytes/1e6,rate);
   lastTime=now;lastBytes=bytes;
@@ -74,10 +76,10 @@ class Transfer {
      throw new IOException("Temporary server error");
     }
     if(code==429)throw new Stop("Too many requests. Please try again later.");
-    if(code==403||code==401||code==410)throw new Stop("Link expired or restricted. Tap Find MP4 again.");
+    if(code==403||code==401||code==410)throw new Stop("Link expired or restricted. Tap Find Video again.");
     if(code!=200&&code!=206)throw new Stop("Source returned "+code+". Try a fresh link.");
     String type=c.getContentType();
-    if(type!=null&&type.toLowerCase(Locale.ROOT).matches("(text/.*|application/json.*)"))throw new Stop("No video here. Tap Find MP4 again.");
+    if(type!=null&&type.toLowerCase(Locale.ROOT).matches("(text/.*|application/json.*)"))throw new Stop("No video here. Tap Find Video again.");
     if(done>0&&code!=206)throw new Stop("Server refused resume. Start again.");
     String current=c.getHeaderField("ETag");
     if(current==null||current.startsWith("W/"))current=c.getHeaderField("Last-Modified");
@@ -114,7 +116,7 @@ class Transfer {
    }catch(Stop|SSLException e){throw e;}
    catch(IOException e){
     if(local)throw new Stop("Cannot save. Check free storage.");
-    if(++retries>MAX_RETRIES)throw new Stop("Connection lost after 3 retries. Tap Find MP4.");
+    if(++retries>MAX_RETRIES)throw new Stop("Connection lost after 3 retries. Tap Find Video.");
     if(c!=null){c.disconnect();c=null;}
     backoff(retries,label);
    }finally{if(c!=null)c.disconnect();}

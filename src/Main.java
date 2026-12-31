@@ -11,7 +11,7 @@ import android.webkit.*;
 import org.json.*;
 import java.util.*;
 public class Main extends Activity {
- final int bg=0xff0b1623, panel=0xff1c3045, mint=0xff68eaca, ink=0xffeff6ff, dim=0xffabc2d6;
+ final int bg=0xff090f1d, panel=0xff172339, mint=0xff5ef1d0, ink=0xffeff6ff, dim=0xffabc2d6;
  EditText url; TextView status,details; LinearLayout root,actions; Button choose;
  volatile boolean blocking; Switch toggle; TextView count; int blocked; LinearLayout footer,extra; Resolver resolver;
  HashMap<String,JSONObject> info=new HashMap<>();
@@ -21,46 +21,115 @@ public class Main extends Activity {
  LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);root.addView(l,-1,-2);return l;}
  TextView label(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextColor(color);t.setTextSize(size);t.setPadding(dp(4),dp(7),dp(4),dp(7));return t;}
  Button button(LinearLayout l,String s,boolean primary,View.OnClickListener f){
-  Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setTextSize(14);b.setTextColor(primary?bg:ink);b.setBackground(box(primary?mint:panel));b.setOnClickListener(f);
+  Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setTextSize(14);b.setTextColor(primary?bg:ink);b.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));b.setPadding(dp(5),0,dp(5),0);b.setBackground(primary?blend(mint,0xff54d6ed):box(panel));b.setOnClickListener(f);
   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1);p.setMargins(dp(3),dp(4),dp(3),dp(4));l.addView(b,p);return b;
+ }
+ ScrollView home; LibraryPage library; Button homeTab,filesTab,find;
+ LinearLayout dash;TextView heading,sub;Orbit orbit;ProgressBar meter,looking;
+ Uri lastVideo,lastAudio;
+ GradientDrawable blend(int a,int b){
+  GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{a,b});g.setCornerRadius(dp(19));return g;
+ }
+ void tab(boolean files){
+  home.setVisibility(files?8:0);library.setVisibility(files?0:8);
+  homeTab.setTextColor(files?dim:mint);filesTab.setTextColor(files?mint:dim);
+  homeTab.setBackground(box(files?bg:0xff133438));filesTab.setBackground(box(files?0xff133438:bg));
+  if(files){getSystemService(InputMethodManager.class).hideSoftInputFromWindow(url.getWindowToken(),0);library.load();}
+ }
+ public void onBackPressed(){if(library.getVisibility()==0)tab(false);else if(web!=null)clear();else super.onBackPressed();}
+ String quality(int n){
+  JSONObject x=info.get(found.get(n));if(x==null)return "Original";
+  int q=x.optInt("quality");
+  if(q==0)return "Original";
+  return q+"p"+(q>=4320?"  8K":q>=2160?"  4K":q>=1440?"  QHD":q>=1080?"  Full HD":q>=720?"  HD":"");
+ }
+ String specs(int n){
+  JSONObject x=info.get(found.get(n));if(x==null)return name(n);
+  int w=x.optInt("width"),h=x.optInt("height");long bytes=x.optLong("size");
+  return (w>0&&h>0?w+" × "+h+"   •   ":"")+"MP4"+(bytes>0?"   •   ~"+android.text.format.Formatter.formatShortFileSize(this,bytes):"");
+ }
+ Dialog picker;
+ void pick(){
+  if(found.isEmpty())return;
+  Dialog d=new Dialog(this);picker=d;d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+  LinearLayout sheet=new LinearLayout(this);sheet.setOrientation(LinearLayout.VERTICAL);sheet.setPadding(dp(18),dp(15),dp(18),dp(18));sheet.setBackground(box(0xff101b2e));
+  TextView title=label("Video quality",23,ink);title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);sheet.addView(title);
+  sheet.addView(label("Audio included automatically when available",13,dim));
+  ScrollView sc=new ScrollView(this);LinearLayout options=new LinearLayout(this);options.setOrientation(LinearLayout.VERTICAL);sc.addView(options);
+  for(int n=0;n<found.size();n++){
+   final int selected=n;boolean active=n==index;
+   LinearLayout item=new LinearLayout(this);item.setGravity(Gravity.CENTER_VERTICAL);item.setPadding(dp(12),dp(6),dp(10),dp(8));
+   GradientDrawable b=box(active?0xff12373c:panel);b.setStroke(dp(1),active?mint:0xff28374e);item.setBackground(b);
+   LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
+   TextView q=label(quality(n),17,active?mint:ink);q.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);col.addView(q);
+   TextView meta=label(specs(n),13,dim);meta.setPadding(dp(4),0,0,dp(2));meta.setMaxLines(2);col.addView(meta);
+   if(found.size()>1&&info.get(found.get(n))!=null&&!info.get(found.get(n)).optString("title").equals(info.get(found.get(0))==null?"":info.get(found.get(0)).optString("title")))col.addView(label(info.get(found.get(n)).optString("title"),12,dim));
+   item.addView(col,new LinearLayout.LayoutParams(0,-2,1));item.addView(label(active?"✓":"○",22,active?mint:dim));
+   item.setOnClickListener(v->{index=selected;showResult();d.dismiss();});
+   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);options.addView(item,lp);
+  }
+  sheet.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(dp(found.size()*102),getResources().getDisplayMetrics().heightPixels/2)));
+  LinearLayout close=new LinearLayout(this);sheet.addView(close);button(close,"Done",true,v->d.dismiss());
+  d.setContentView(sheet);Window win=d.getWindow();win.setBackgroundDrawableResource(android.R.color.transparent);win.setGravity(Gravity.BOTTOM);win.setDimAmount(.65f);d.show();win.setLayout(-1,-2);
  }
  public void onCreate(Bundle state){
   super.onCreate(state);getWindow().setStatusBarColor(bg);getWindow().setNavigationBarColor(bg);
-  root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(4),dp(12),dp(8));root.setBackgroundColor(bg);setContentView(root);
+  LinearLayout outer=new LinearLayout(this);outer.setBackgroundColor(bg);outer.setOrientation(LinearLayout.VERTICAL);outer.setPadding(dp(15),dp(6),dp(15),dp(6));setContentView(outer);
+  LinearLayout brand=new LinearLayout(this);brand.setGravity(Gravity.CENTER_VERTICAL);outer.addView(brand,-1,dp(48));
+  TextView mark=label("▶",17,bg);mark.setBackground(blend(mint,0xff5eb5ff));mark.setGravity(Gravity.CENTER);mark.setPadding(0,0,0,0);brand.addView(mark,dp(33),dp(33));
+  TextView wordmark=label(" LocalClip",21,ink);wordmark.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);brand.addView(wordmark,new LinearLayout.LayoutParams(0,-2,1));
+  toggle=new Switch(this);toggle.setText("Ad Block  ");toggle.setTextColor(dim);toggle.setTextSize(13);toggle.setMinHeight(dp(44));
+  toggle.setThumbTintList(android.content.res.ColorStateList.valueOf(mint));
+  blocking=getPreferences(0).getBoolean("block",true);toggle.setChecked(blocking);brand.addView(toggle);
+  home=new ScrollView(this);home.setVerticalScrollBarEnabled(false);outer.addView(home,new LinearLayout.LayoutParams(-1,0,1));
+  library=new LibraryPage(this);outer.addView(library,new LinearLayout.LayoutParams(-1,0,1));
+  root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(0,dp(8),0,dp(14));home.addView(root);
   new Thread(()->{try(java.io.InputStream input=getAssets().open("domains.txt")){Links.load(input);}catch(Exception ignored){}}).start();
-  LinearLayout top=row();TextView title=label("▶  LocalClip",20,mint);title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-  button(top,"File → MP3",false,v->{try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*"),42);}catch(Exception e){toast("No file picker available");}});
+  dash=row();dash.setBackground(blend(0xff22376a,0xff103438));dash.setPadding(dp(12),dp(10),dp(4),dp(10));
+  LinearLayout words=new LinearLayout(this);words.setOrientation(LinearLayout.VERTICAL);
+  heading=label("Save a video",23,ink);heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);words.addView(heading);
+  sub=label("Paste a link to get started",14,0xffb8d5ec);words.addView(sub);
+  dash.addView(words,new LinearLayout.LayoutParams(0,-2,1));orbit=new Orbit(this);dash.addView(orbit,dp(104),dp(88));
+  meter=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);meter.setProgressTintList(android.content.res.ColorStateList.valueOf(mint));meter.setVisibility(8);root.addView(meter,-1,dp(10));
   video=label("",14,mint);video.setVisibility(8);root.addView(video);video.setOnClickListener(v->manage());
+  dash.setOnClickListener(v->{if(VideoJob.active!=null||VideoJob.saved!=null)manage();else url.requestFocus();});
   job=label("",14,mint);job.setVisibility(8);root.addView(job);
-  job.setOnClickListener(v->{if(AudioJob.busy)AudioJob.cancel=true;else AudioJob.status="";});
-  job.post(refresh);
-  url=new EditText(this);url.setSingleLine();url.setTextSize(16);url.setTextColor(ink);url.setHintTextColor(dim);url.setHint("Paste a webpage or MP4 link");url.setBackground(box(panel));url.setPadding(dp(14),0,dp(14),0);url.setInputType(17);url.setImeOptions(EditorInfo.IME_ACTION_GO);root.addView(url,-1,dp(52));
+  job.setOnClickListener(v->{if(AudioJob.busy)AudioJob.cancel=true;else if(AudioJob.saved!=null)LibraryPage.open(this,AudioJob.saved,"audio/mpeg");else AudioJob.status="";});
+  TextView cap=label("VIDEO LINK",11,dim);cap.setLetterSpacing(.13f);cap.setPadding(dp(4),dp(18),0,dp(8));root.addView(cap);
+  LinearLayout entry=row();entry.setBackground(box(panel));entry.setPadding(dp(6),0,dp(6),0);
+  url=new EditText(this);url.setSingleLine();url.setTextSize(15);url.setTextColor(ink);url.setHintTextColor(dim);url.setHint("Paste or share a link");url.setBackground(null);url.setPadding(dp(7),0,0,0);url.setInputType(17);url.setImeOptions(EditorInfo.IME_ACTION_GO);entry.addView(url,new LinearLayout.LayoutParams(0,dp(56),1));
+  TextView paste=label("Paste",14,mint);paste.setGravity(Gravity.CENTER);entry.addView(paste,dp(62),dp(50));
+  paste.setOnClickListener(v->{if(url.length()>0){clear();url.setText("");return;}ClipboardManager c=getSystemService(ClipboardManager.class);ClipData d=c.getPrimaryClip();if(d!=null&&d.getItemCount()>0)fill(d.getItemAt(0).coerceToText(this));else toast("Copy a link first");});
   url.setOnEditorActionListener((t,a,e)->{if(a==EditorInfo.IME_ACTION_GO){scan();return true;}return false;});
-  LinearLayout controls=row();
-  button(controls,"Paste",false,v->{ClipboardManager c=getSystemService(ClipboardManager.class);ClipData d=c.getPrimaryClip();if(d!=null&&d.getItemCount()>0)fill(d.getItemAt(0).coerceToText(this));else toast("Copy a link first");});
-  button(controls,"Find MP4",true,v->scan());
-  button(controls,"Clear",false,v->{clear();url.setText("");});
-  shortcuts=row();button(shortcuts,"WhatsApp",false,v->LocalMedia.menu(this));button(shortcuts,"Supported links",false,v->new AlertDialog.Builder(this).setTitle("Public video links").setMessage("YouTube & Shorts, Instagram Reels, Facebook, X, Pinterest, Reddit, Vimeo, Dailymotion, LinkedIn posts, Snapchat Spotlight, TikTok and public Telegram posts.\n\nShareChat, Moj, Josh and Threads use public page detection. Tap Play if prompted.\n\nAvailable quality depends on the source. Merge needs temporary space for both tracks plus the final MP4. Private, live and DRM streams are unsupported.").setPositiveButton("OK",null).show());
-  status=label("",14,dim);root.addView(status);
-  details=label("",15,ink);details.setMaxLines(2);details.setEllipsize(android.text.TextUtils.TruncateAt.END);root.addView(details);
-  actions=row();button(actions,"Open in Chrome",false,v->open());button(actions,"Save video",true,v->download());
-  choose=button(row(),"Quality & video",false,v->{String[] names=new String[found.size()];for(int i=0;i<names.length;i++)names[i]=(i+1)+". "+name(i);new AlertDialog.Builder(this).setTitle("Select video quality").setItems(names,(d,i)->{index=i;showResult();}).show();});
-  extra=row();button(extra,"Copy MP4 link",false,v->{getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("MP4",found.get(index)));toast("Link copied. It may expire.");});
-  button(extra,"Save MP3",true,v->{String link=found.get(index);JSONObject obj=info.get(link);boolean separate=obj!=null&&obj.has("audio");JSONObject h=obj==null?null:obj.optJSONObject(separate?"audioHeaders":"headers");if(separate)link=obj.optString("audio");audio(Uri.parse(link),h==null?"{}":h.toString());});
-  root.addView(new View(this),new LinearLayout.LayoutParams(1,0,0.001f));
-  footer=row();footer.setBackground(box(panel));footer.setPadding(dp(10),0,dp(10),0);
-  toggle=new Switch(this);toggle.setText("Ad Block   ");toggle.setTextColor(mint);toggle.setTextSize(16);toggle.setMinHeight(dp(50));
-  blocking=getPreferences(0).getBoolean("block",true);toggle.setChecked(blocking);footer.addView(toggle);
-  count=label("",13,dim);count.setGravity(Gravity.END);footer.addView(count,new LinearLayout.LayoutParams(0,-2,1));
+  LinearLayout controls=row();controls.setPadding(0,dp(7),0,0);find=button(controls,"Find Video",true,v->scan());find.setTextSize(16);
+  looking=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);looking.setIndeterminate(true);looking.setVisibility(8);root.addView(looking,-1,dp(8));
+  status=label("",13,dim);root.addView(status);
+  details=label("",18,ink);details.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);details.setMaxLines(2);details.setEllipsize(android.text.TextUtils.TruncateAt.END);root.addView(details);
+  choose=button(row(),"Video quality",false,v->pick());choose.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);choose.setPadding(dp(14),0,dp(12),0);
+  actions=row();button(actions,"Download video",true,v->download());
+  button(actions,"MP3",false,v->{String link=found.get(index);JSONObject obj=info.get(link);boolean separate=obj!=null&&obj.has("audio");JSONObject h=obj==null?null:obj.optJSONObject(separate?"audioHeaders":"headers");if(separate)link=obj.optString("audio");audio(Uri.parse(link),h==null?"{}":h.toString());});
+  ((LinearLayout.LayoutParams)actions.getChildAt(0).getLayoutParams()).weight=2;
+  extra=row();button(extra,"Open in Chrome",false,v->open());button(extra,"Copy link",false,v->{getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("MP4",found.get(index)));toast("Link copied");});
+  shortcuts=new LinearLayout(this);shortcuts.setOrientation(LinearLayout.VERTICAL);root.addView(shortcuts,-1,-2);
+  TextView tools=label("QUICK TOOLS",11,dim);tools.setLetterSpacing(.13f);tools.setPadding(dp(4),dp(20),0,dp(6));shortcuts.addView(tools);
+  LinearLayout toolsRow=new LinearLayout(this);shortcuts.addView(toolsRow);
+  button(toolsRow,"File → MP3",false,v->{try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*"),42);}catch(Exception e){toast("No file picker available");}});
+  button(toolsRow,"WhatsApp",false,v->LocalMedia.menu(this));
+  TextView supported=label("Supported sites   ›",14,mint);supported.setMinHeight(dp(44));supported.setGravity(Gravity.CENTER_VERTICAL);shortcuts.addView(supported);
+  supported.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Supported links").setMessage("Public videos from YouTube, Instagram, Facebook, X, Pinterest, Reddit, Vimeo, Dailymotion, LinkedIn, Snapchat Spotlight, TikTok and Telegram. Other public pages may work through the in-app browser. Private and protected streams are unavailable.").setPositiveButton("Done",null).show());
+  footer=row();count=label("",12,dim);footer.addView(count);
+  LinearLayout nav=new LinearLayout(this);outer.addView(nav,-1,-2);
+  homeTab=button(nav,"Home",false,v->tab(false));filesTab=button(nav,"Downloads",false,v->tab(true));
+  tab(false);job.post(refresh);
   toggle.setOnCheckedChangeListener((b,on)->{blocking=on;getPreferences(0).edit().putBoolean("block",on).apply();if(web!=null)scan();else counter();});
   clear();
-  url.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int b,int c){} public void onTextChanged(CharSequence t,int a,int b,int c){if(resolver!=null||web!=null||!found.isEmpty())clear();} public void afterTextChanged(android.text.Editable t){}});
+  url.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int b,int c){} public void onTextChanged(CharSequence t,int a,int b,int c){paste.setText(t.length()>0?"Clear":"Paste");if(resolver!=null||web!=null||!found.isEmpty())clear();} public void afterTextChanged(android.text.Editable t){}});
   if(Intent.ACTION_SEND.equals(getIntent().getAction()))fill(getIntent().getCharSequenceExtra(Intent.EXTRA_TEXT));
  }
  TextView job,video; LinearLayout shortcuts;
  void manage(){
   Transfer t=VideoJob.active;
-  if(t==null){VideoJob.result="";return;}
+  if(t==null){if(VideoJob.saved!=null)LibraryPage.open(this,VideoJob.saved,"video/mp4");else VideoJob.result="";return;}
   boolean canPause=!VideoJob.merging;
   new AlertDialog.Builder(this).setTitle("Video transfer").setItems(canPause?new String[]{t.paused?"Resume":"Pause","Cancel download"}:new String[]{"Cancel merge"},(d,n)->{
    if(!canPause||n==1){t.cancelled=true;t.paused=false;}
@@ -68,9 +137,21 @@ public class Main extends Activity {
   }).show();
  }
  final Runnable refresh=new Runnable(){public void run(){
-  String state=VideoJob.display();video.setVisibility(state.isEmpty()?8:0);video.setText(state+(VideoJob.active==null?"  ×":"   •   Manage"));
-  String msg=AudioJob.status;job.setVisibility(msg.length()>0?0:8);
-  job.setText(msg+(AudioJob.busy?"    •    Tap to cancel":"    ×"));job.postDelayed(this,800);
+  Transfer running=VideoJob.active;
+  boolean live=running!=null;
+  int pct=live?running.percent:-1;
+  String state=VideoJob.display();
+  if(live!=orbit.live){orbit.live=live;orbit.invalidate();}
+  meter.setVisibility(live?0:8);meter.setIndeterminate(pct<0);if(pct>=0)meter.setProgress(pct,true);
+  heading.setText(live?(running.paused?"Paused":VideoJob.merging?"Finishing…":"Downloading"):VideoJob.saved!=null?"Video saved":"Save a video");
+  sub.setText(live?state:VideoJob.saved!=null?"Tap to play  ›":"Paste a link to get started");
+  video.setVisibility(state.isEmpty()?8:0);video.setTextColor(!live&&VideoJob.saved==null?0xffffbd94:mint);
+  video.setText(live?"Manage download  ›":VideoJob.saved!=null?"Open video  ↗":state+"   ×");
+  String msg=AudioJob.status;job.setVisibility(msg.isEmpty()?8:0);
+  job.setText(msg+(AudioJob.busy?"    •    Tap to cancel":AudioJob.saved!=null?"    •    Play  ↗":"    ×"));
+  looking.setVisibility(resolver!=null?0:8);find.setEnabled(resolver==null);find.setText(resolver!=null?"Finding video…":"Find Video");
+  if(lastVideo!=VideoJob.saved||lastAudio!=AudioJob.saved){lastVideo=VideoJob.saved;lastAudio=AudioJob.saved;if(library.getVisibility()==0)library.load();}
+  job.postDelayed(this,500);
  }};
  protected void onActivityResult(int request,int result,Intent i){
   super.onActivityResult(request,result,i);
@@ -94,19 +175,21 @@ public class Main extends Activity {
  void counter(){count.setText(blocking?blocked+" blocked  ·  In-app only":"Off");}
  void clear(){
   if(resolver!=null){resolver.stop();resolver=null;}
+  if(picker!=null)picker.dismiss();
   shortcuts.setVisibility(0);blocked=0;counter();info.clear();extra.setVisibility(8);
   if(web!=null){WebView old=web;web=null;root.removeView(old);old.stopLoading();old.destroy();}
   found.clear();index=0;actions.setVisibility(8);choose.setVisibility(8);details.setVisibility(8);
-  status.setText("LocalClip 4.1  •  MP4, MP3 & 4K merging\n\nPaste a public video link or share it to LocalClip. Save only videos you have permission to download.");
+  status.setText("Save only media you have permission to download.");
  }
  String name(int i){JSONObject result=info.get(found.get(i));if(result!=null)return result.optString("label")+"  ·  "+Links.host(found.get(i));Uri a=Uri.parse(found.get(i));String n=a.getLastPathSegment();return a.getHost()+"  /  "+(n==null?"video":n.replaceAll("[\\p{Cntrl}\\p{Cf}]",""));}
  void showResult(){
   boolean split=info.containsKey(found.get(index))&&info.get(found.get(index)).has("audio");
-  actions.getChildAt(0).setVisibility(split?8:0);extra.getChildAt(0).setVisibility(split?8:0);
-  ((Button)actions.getChildAt(1)).setText(split?"Download & merge":"Save video");
-  extra.setVisibility(0);details.setText(name(index));details.setVisibility(0);actions.setVisibility(0);choose.setVisibility(found.size()>1?0:8);
-  if(split){status.setText("Separate tracks. Allow about twice the final size in free space.");return;}
-  status.setText("MP4 link "+(index+1)+" of "+found.size()+"  •  Check the source before saving.");
+  JSONObject obj=info.get(found.get(index));
+  extra.setVisibility(split?8:0);details.setText(obj==null?name(index):obj.optString("title","Video"));
+  details.setVisibility(0);actions.setVisibility(0);choose.setVisibility(0);
+  choose.setText("Quality     "+quality(index)+(found.size()>1?"      ▾":""));
+  choose.setEnabled(found.size()>1);
+  status.setText(specs(index)+(split?"   •   Audio included automatically":""));
  }
  void add(String u){if(!Links.valid(u)||(blocking&&Links.ad(Links.host(u),Uri.parse(u).getPath()))||found.contains(u)||found.size()>=40)return;found.add(u);showResult();}
  void social(String input,String platform){
@@ -142,7 +225,7 @@ public class Main extends Activity {
  }
  void browse(String input){
   status.setText("Tap Play below to detect a public MP4.");
-  final WebView w=new WebView(this);web=w;root.addView(w,root.indexOfChild(footer)-1,new LinearLayout.LayoutParams(-1,0,1));
+  final WebView w=new WebView(this);web=w;root.addView(w,root.indexOfChild(footer),new LinearLayout.LayoutParams(-1,Math.max(dp(370),getResources().getDisplayMetrics().heightPixels*2/3)));
   WebSettings s=w.getSettings();s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
   CookieManager.getInstance().setAcceptThirdPartyCookies(w,false);
   s.setSupportMultipleWindows(true);
@@ -173,7 +256,7 @@ public class Main extends Activity {
     try{JSONArray a=new JSONArray(value);for(int i=0;i<a.length();i++){JSONArray item=a.getJSONArray(i);String link=item.getString(0);if(Links.mp4(link)||item.optString(1).equalsIgnoreCase("video/mp4"))add(link);}}catch(Exception ignored){}
    });w.postDelayed(this,1800);
   }},800);
-  w.postDelayed(()->{if(web==w&&found.isEmpty()&&w.getProgress()==100)status.setText("Instagram".equals(Links.platform(input))?"No video detected. Check whether this is a photo, a restricted post or a Reel. Try Play or Find MP4 again.":"No direct MP4 yet. Try Play. Protected and segmented streams are unsupported.");},14000);
+  w.postDelayed(()->{if(web==w&&found.isEmpty()&&w.getProgress()==100)status.setText("Instagram".equals(Links.platform(input))?"No video detected. Check whether this is a photo, a restricted post or a Reel. Try Play or Find Video again.":"No direct MP4 yet. Try Play. Protected and segmented streams are unsupported.");},14000);
  }
  void open(){
   Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(found.get(index))).setPackage("com.android.chrome");
@@ -181,6 +264,7 @@ public class Main extends Activity {
  }
  void download(){
   if(VideoJob.active!=null){manage();return;}
+  home.smoothScrollTo(0,0);
   try{
    if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0&&!getPreferences(0).getBoolean("asked",false)){
     getPreferences(0).edit().putBoolean("asked",true).apply();
@@ -191,6 +275,6 @@ public class Main extends Activity {
   }catch(Exception e){toast("Could not start download. Try again.");}
  }
  protected void onPause(){if(web!=null)web.onPause();super.onPause();}
- protected void onResume(){super.onResume();if(web!=null)web.onResume();}
- protected void onDestroy(){job.removeCallbacks(refresh);clear();super.onDestroy();}
+ protected void onResume(){super.onResume();if(web!=null)web.onResume();if(library.getVisibility()==0)library.load();}
+ protected void onDestroy(){job.removeCallbacks(refresh);library.pool.shutdownNow();clear();super.onDestroy();}
 }

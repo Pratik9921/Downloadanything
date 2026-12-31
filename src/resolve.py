@@ -15,14 +15,18 @@ def clips(info):
     if not audio:audio=next((a for a in formats if a.get('vcodec')=='none' and a.get('acodec')!='none' and a.get('ext')=='webm'),None)
     choices={}
     for f in formats:
-        h=f.get('height') or 0
+        w,h=f.get('width') or 0,f.get('height') or 0
+        quality=min(w,h) if w and h else h
         split=f.get('acodec')=='none'
         if f.get('vcodec')=='none' or (split and not audio):continue
         if f.get('ext')!='mp4' and not (split and f.get('ext')=='webm'):continue
         if h in choices and (split or 'audio' not in choices[h]):continue
         title=str(info.get('title') or 'Public video')[:56]
-        label=(str(h)+'p' if h else 'MP4')+(' • Merge' if split else '')+'  ·  '+title
-        c=dict(url=f['url'],label=label,headers=headers(f))
+        label=(str(quality)+'p' if quality else 'Original')
+        video_size=f.get('filesize') or f.get('filesize_approx') or 0
+        audio_size=(audio.get('filesize') or audio.get('filesize_approx') or 0) if split else 0
+        size=video_size+audio_size if video_size and (not split or audio_size) else 0
+        c=dict(url=f['url'],label=label,title=title,width=w,height=h,size=size,quality=quality,verify=split or bool(f.get('acodec')),headers=headers(f))
         if split:c.update(audio=audio['url'],audioHeaders=headers(audio),convert=audio.get('ext')=='webm')
         choices[h]=c
     for h in sorted(choices,reverse=True):yield choices[h]
