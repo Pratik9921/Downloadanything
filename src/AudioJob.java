@@ -14,6 +14,9 @@ public class AudioJob extends Service {
  static volatile Uri saved;
  static volatile String status="";
  static volatile boolean busy,cancel;
+ static volatile Transfer fetching;
+ static void cancelJob(){cancel=true;Transfer t=fetching;if(t!=null)t.cancelled=true;}
+ static String display(){Transfer t=fetching;return t==null?status:"Audio  •  "+t.message;}
  private NotificationManager manager;
  private final String channel="mp3";
  public IBinder onBind(Intent i){return null;}
@@ -25,10 +28,21 @@ public class AudioJob extends Service {
   if(busy)return START_NOT_STICKY;
   manager=getSystemService(NotificationManager.class);
   manager.createNotificationChannel(new NotificationChannel(channel,"MP3 conversion",NotificationManager.IMPORTANCE_LOW));
-  saved=null;status="Opening audio…";startForeground(92,notice(status),Build.VERSION.SDK_INT>=35?android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING:android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);busy=true;cancel=false;
+  saved=null;status=i.getBooleanExtra("dedicated",false)?"Downloading audio…":"Opening media…";startForeground(92,notice(status),Build.VERSION.SDK_INT>=35?android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING:android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);busy=true;cancel=false;
   new Thread(()->{
+   File tmp=new File(getCacheDir(),"track51.part");
    Uri target=null;String result="Conversion failed. Try a downloaded video.";
    try{
+    if(i.getBooleanExtra("dedicated",false)){
+     Transfer transfer=new Transfer();
+     fetching=transfer;
+     try(OutputStream audio=new BufferedOutputStream(new FileOutputStream(tmp),131072)){
+      if(cancel)throw new InterruptedException();
+      transfer.get(i.getDataString(),VideoJob.headers(new JSONObject(i.getStringExtra("headers"))),audio,"Audio");
+     }finally{fetching=null;}
+     if(cancel)throw new InterruptedException();
+     status="Converting MP3…";
+    }
     String name="LocalClip-"+System.currentTimeMillis()+".mp3";
     ContentValues v=new ContentValues();v.put("_display_name",name);v.put("mime_type","audio/mpeg");v.put("relative_path","Download/LocalClip");v.put("is_pending",1);
     target=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
@@ -41,18 +55,20 @@ public class AudioJob extends Service {
    }catch(UnsupportedOperationException e){result="Choose a video with a mono or stereo audio track.";}
    catch(Exception|LinkageError e){if(cancel)result="Conversion cancelled";else if(e instanceof LinkageError)result="MP3 encoder unavailable on this phone.";}
    finally{
+    tmp.delete();
     if(target!=null)try{getContentResolver().delete(target,null,null);}catch(Exception ignored){}
     final String done=result;
     new Handler(Looper.getMainLooper()).post(()->{status=done;busy=false;stopForeground(STOP_FOREGROUND_REMOVE);manager.notify(93,notice(done));stopSelf();});
    }
   }).start();return START_NOT_STICKY;
  }
- public void onTimeout(int id,int type){cancel=true;stopSelf();}
+ public void onTimeout(int id,int type){cancelJob();stopSelf();}
  private void convert(Intent i,OutputStream output)throws Exception{
   MediaExtractor x=new MediaExtractor();MediaCodec dec=null;Encoder enc=null;
   try{
    Uri u=i.getData();
-   if("content".equals(u.getScheme()))x.setDataSource(this,u,null);
+   if(i.getBooleanExtra("dedicated",false))x.setDataSource(new File(getCacheDir(),"track51.part").getAbsolutePath());
+   else if("content".equals(u.getScheme()))x.setDataSource(this,u,null);
    else{
     if(!Links.valid(u.toString()))throw new IOException();
     JSONObject o=new JSONObject(i.getStringExtra("headers"));Map<String,String> headers=new HashMap<>();

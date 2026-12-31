@@ -1,4 +1,4 @@
-# LocalClip 5.0
+# LocalClip 5.1
 
 Android 10+ (API 29), ARM64. Native Java UI with a Python resolver, FFmpeg for separate tracks and LAME for MP3. Package ID `app.localclip.mp4`. This is a command-line Android project.
 
@@ -42,3 +42,11 @@ Video and audio transfers now run concurrently for separate tracks. The speed in
 Find Video lists available qualities and shows frame dimensions, including portrait video. For a given height the resolver prefers a combined MP4. Separate streams download concurrently. Android MediaMuxer copies encoded packets to a pending Downloads item and FFmpeg can retry with AAC audio. Both paths check for audio and video samples before publishing a combined output. A source without sound cannot supply missing audio.
 
 The Downloads tab lists the app's visible MediaStore downloads in Download/LocalClip. Open a file with the system viewer or share it. The in-app browser ad switch is now in the header. Android device testing is still required, particularly for storage providers and codec-specific behavior.
+
+## Version 5.1
+
+Paste or share a supported public video link to begin lookup. Choose Download video or MP3 immediately, even while lookup is running. Tap the pending action again to cancel. Leaving the app before lookup finishes clears that pending choice. No download starts just from pasting a URL.
+
+Auto selects the highest pixel count among supported video formats with sound for that clip. The source platform may have compressed the upload. Lower resolutions remain optional. MP3 uses the separate audio source when available, buffers it in private cache and removes the temporary file after conversion. Otherwise the system media reader opens the original source.
+
+Equivalent YouTube watch, share and Shorts URLs reuse the same lookup. Six successful lookups can be kept in memory for two minutes. Refresh link skips this memory cache. Some sites still require manual playback in the browser.

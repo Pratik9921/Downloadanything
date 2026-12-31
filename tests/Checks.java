@@ -7,5 +7,9 @@ class Checks {
  assert Links.ad("example.org","/ads/click");
  assert !Links.ad("notdoubleclick.net","/public/test.mp4");
  assert !Links.ad("i.instagram.com","/video");
+ String canonical="https://www.youtube.com/watch?v=Abc-123_789";
+ for(String url:new String[]{"https://youtu.be/Abc-123_789?si=xyz","https://youtube.com/shorts/Abc-123_789?si=x",canonical+"&list=OTHER",canonical})assert Links.videoLink(url).equals(canonical);
+ assert Links.videoLink("https://cdn.example.com/v.mp4?token=abc").equals("https://cdn.example.com/v.mp4?token=abc");
+ System.out.println("YouTube canonical links verified");
  System.out.println("16 platform and ad rules passed");
  }}

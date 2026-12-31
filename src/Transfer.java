@@ -54,7 +54,7 @@ class Transfer {
  }
  void get(String url,Map<String,String> headers,OutputStream out,String label)throws Exception{
   if(!Links.valid(url))throw new IOException("Invalid HTTPS link");
-  int slot=label.equals("Audio")?1:0, retries=0;
+  int slot=tracks==2&&label.equals("Audio")?1:0, retries=0;
   long done=0,total=-1;
   String tag=null;
   byte[] data=new byte[131072];
@@ -76,10 +76,10 @@ class Transfer {
      throw new IOException("Temporary server error");
     }
     if(code==429)throw new Stop("Too many requests. Please try again later.");
-    if(code==403||code==401||code==410)throw new Stop("Link expired or restricted. Tap Find Video again.");
+    if(code==403||code==401||code==410)throw new Stop("Link expired or restricted. Tap Refresh link.");
     if(code!=200&&code!=206)throw new Stop("Source returned "+code+". Try a fresh link.");
     String type=c.getContentType();
-    if(type!=null&&type.toLowerCase(Locale.ROOT).matches("(text/.*|application/json.*)"))throw new Stop("No video here. Tap Find Video again.");
+    if(type!=null&&type.toLowerCase(Locale.ROOT).matches("(text/.*|application/json.*)"))throw new Stop("No video here. Tap Refresh link.");
     if(done>0&&code!=206)throw new Stop("Server refused resume. Start again.");
     String current=c.getHeaderField("ETag");
     if(current==null||current.startsWith("W/"))current=c.getHeaderField("Last-Modified");
@@ -116,7 +116,7 @@ class Transfer {
    }catch(Stop|SSLException e){throw e;}
    catch(IOException e){
     if(local)throw new Stop("Cannot save. Check free storage.");
-    if(++retries>MAX_RETRIES)throw new Stop("Connection lost after 3 retries. Tap Find Video.");
+    if(++retries>MAX_RETRIES)throw new Stop("Connection lost after 3 retries. Tap Refresh link.");
     if(c!=null){c.disconnect();c=null;}
     backoff(retries,label);
    }finally{if(c!=null)c.disconnect();}

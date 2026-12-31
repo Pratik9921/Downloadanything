@@ -11,3 +11,12 @@ for formats in [[direct,video,audio],[audio,video,direct]]:
 assert not list(clips(dict(formats=[video])))
 assert not list(clips(dict(formats=[audio,dict(video,has_drm=True)])))
 print('Portrait sizing, combined track preference and split audio checks passed')
+small=dict(direct,url="https://cdn.example.org/low.mp4",height=720,width=1280)
+large=dict(video,url="https://cdn.example.org/large.mp4",height=2160,width=3840)
+items=list(clips(dict(formats=[small,audio,large,direct])))
+assert [v['quality'] for v in items]==[2160,1080,720]
+assert all(v['sound']==audio['url'] for v in items)
+assert items[1]['url']==direct['url'] and 'audio' not in items[1]
+assert items[0]['audio']==audio['url']
+assert 'sound' not in list(clips(dict(formats=[direct])))[0]
+print('Best available resolution, independent audio and combined MP4 fallback passed')

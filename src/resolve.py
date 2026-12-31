@@ -14,13 +14,18 @@ def clips(info):
     audio=next((a for a in formats if a.get('vcodec')=='none' and a.get('acodec')!='none' and a.get('ext') in ('m4a','mp4','aac')),None)
     if not audio:audio=next((a for a in formats if a.get('vcodec')=='none' and a.get('acodec')!='none' and a.get('ext')=='webm'),None)
     choices={}
+    ranks={}
     for f in formats:
         w,h=f.get('width') or 0,f.get('height') or 0
         quality=min(w,h) if w and h else h
         split=f.get('acodec')=='none'
         if f.get('vcodec')=='none' or (split and not audio):continue
         if f.get('ext')!='mp4' and not (split and f.get('ext')=='webm'):continue
-        if h in choices and (split or 'audio' not in choices[h]):continue
+        # Compare resolution before frame rate. Prefer a combined file at equal resolution.
+        key=(w,h)
+        rank=(not split, f.get('fps') or 0, f.get('vbr') or f.get('tbr') or 0)
+        if key in ranks and rank<=ranks[key]:continue
+        ranks[key]=rank
         title=str(info.get('title') or 'Public video')[:56]
         label=(str(quality)+'p' if quality else 'Original')
         video_size=f.get('filesize') or f.get('filesize_approx') or 0
@@ -28,12 +33,23 @@ def clips(info):
         size=video_size+audio_size if video_size and (not split or audio_size) else 0
         c=dict(url=f['url'],label=label,title=title,width=w,height=h,size=size,quality=quality,verify=split or bool(f.get('acodec')),headers=headers(f))
         if split:c.update(audio=audio['url'],audioHeaders=headers(audio),convert=audio.get('ext')=='webm')
-        choices[h]=c
-    for h in sorted(choices,reverse=True):yield choices[h]
+        if audio:
+            c.update(sound=audio['url'],soundHeaders=headers(audio),soundSize=audio.get('filesize') or audio.get('filesize_approx') or 0)
+        choices[key]=c
+    yield from sorted(choices.values(),key=lambda f:(f['width']*f['height'] or f['quality']**2,f['quality']),reverse=True)
 
 if __name__=='__main__':
     opts=dict(quiet=True,no_warnings=True,noplaylist=True,playlistend=5,skip_download=True,cachedir=False,socket_timeout=12,retries=1,extractor_retries=1,js_runtimes={'quickjs':{'path':sys.argv[1]}},ignore_no_formats_error=True)
     from yt_dlp.utils import DownloadError
+    from urllib.parse import urlparse
+    host=urlparse(sys.argv[2]).hostname or ''
+    youtube=any(host==d or host.endswith('.'+d) for d in ('youtube.com','youtu.be','youtube-nocookie.com'))
+    if youtube:
+        # Only direct HTTPS media is consumed. Skip HLS and extra metadata requests.
+        opts.update(extractor_args={'youtube':{'skip':['hls','translated_subs'],'player_skip':['initial_data']}},check_formats=False)
+        import os
+        if os.getenv('LOCALCLIP_CACHE'):
+            opts['cachedir']=os.environ['LOCALCLIP_CACHE']
     for attempt in range(2):
         try:
             with YoutubeDL(opts) as y:

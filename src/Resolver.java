@@ -34,7 +34,7 @@ class Resolver {
   done.createNewFile();return dir;
  }
  static synchronized File installScript(Context c,File dir)throws IOException{
-  File script=new File(dir,"mods/lookup50.py");
+  File script=new File(dir,"mods/lookup51.py");
   if(script.isFile())return script;
   File tmp=File.createTempFile("resolve",".tmp",script.getParentFile());
   try{
@@ -46,7 +46,21 @@ class Resolver {
    return script;
   }finally{tmp.delete();}
  }
- JSONArray find(Context c,String url)throws Exception{
+ private static final LinkedHashMap<String,String> recent=new LinkedHashMap<>();
+ private static final Map<String,Long> expiry=new HashMap<>();
+ static synchronized JSONArray cached(String url)throws JSONException{
+  if(!recent.containsKey(url)||android.os.SystemClock.elapsedRealtime()>=expiry.get(url))return null;
+  return new JSONArray(recent.get(url));
+ }
+ static synchronized void remember(String url,JSONArray data){
+  if(data.length()==0)return;
+  recent.put(url,data.toString());
+  expiry.put(url,android.os.SystemClock.elapsedRealtime()+120000);
+  if(recent.size()>6){String first=recent.keySet().iterator().next();recent.remove(first);expiry.remove(first);}
+ }
+ JSONArray find(Context c,String url,boolean fresh)throws Exception{
+  JSONArray hit=fresh?null:cached(url);
+  if(hit!=null)return hit;
   File dir=runtime(c);if(stopped)return new JSONArray();
   // Keep the large runtime from 4.0. Install the updated resolver alongside the bundled modules.
   File script=installScript(c,dir);
@@ -54,7 +68,7 @@ class Resolver {
   ProcessBuilder b=new ProcessBuilder(bin+"/libpython.so","-B",script.getAbsolutePath(),bin+"/libqjs.so",url);
   b.directory(dir);
   Map<String,String> env=b.environment();
-  env.put("HOME",dir.toString());env.put("PYTHONHOME",dir+"/usr");env.put("PYTHONUTF8","1");
+  env.put("LOCALCLIP_CACHE",new File(c.getCacheDir(),"resolver").getPath());env.put("HOME",dir.toString());env.put("PYTHONHOME",dir+"/usr");env.put("PYTHONUTF8","1");
   env.put("LD_LIBRARY_PATH",dir+"/usr/lib");env.put("SSL_CERT_FILE",dir+"/usr/etc/tls/cert.pem");env.put("TMPDIR",c.getCacheDir().toString());
   File result=File.createTempFile("clips",".json",c.getCacheDir());
   try{
@@ -63,7 +77,9 @@ class Resolver {
    if(process.exitValue()!=0||result.length()>1000000)return new JSONArray();
    byte[] data=new byte[(int)result.length()];
    try(DataInputStream input=new DataInputStream(new FileInputStream(result))){input.readFully(data);}
-   return new JSONArray(new String(data,"UTF-8"));
+   JSONArray items=new JSONArray(new String(data,"UTF-8"));
+   if(!stopped)remember(url,items);
+   return items;
   }finally{if(process!=null)process.destroyForcibly();result.delete();}
  }
 }

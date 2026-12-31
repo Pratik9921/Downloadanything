@@ -14,6 +14,18 @@ class Links {
  }
  static String host(String u){return valid(u)?URI.create(u).getHost().toLowerCase(Locale.ROOT).replaceFirst("\\.$",""):"";}
  static boolean is(String h,String d){return h.equals(d)||h.endsWith("."+d);}
+ static String videoLink(String u){
+  if(!"YouTube".equals(platform(u)))return cleanReel(u);
+  URI uri=URI.create(u);
+  String path=uri.getRawPath(),id=null;
+  if(is(host(u),"youtu.be")&&path.startsWith("/"))id=path.substring(1);
+  else if(path.matches("/(shorts|embed|live)/[a-zA-Z0-9_-]{11}/?"))id=path.split("/")[2];
+  else if(path.equals("/watch")&&uri.getRawQuery()!=null){
+   for(String part:uri.getRawQuery().split("&"))if(part.startsWith("v=")){id=part.substring(2);break;}
+  }
+  if(id==null||!id.matches("[a-zA-Z0-9_-]{11}"))return u;
+  return "https://www.youtube.com/watch?v="+id;
+ }
  static String cleanReel(String u){
   if(!"Instagram".equals(platform(u)))return u;
   String path=URI.create(u).getRawPath();
