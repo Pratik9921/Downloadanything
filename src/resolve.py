@@ -1,5 +1,5 @@
 import sys, json, time, contextlib
-import os
+import os, re
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
@@ -43,32 +43,45 @@ def clips(info):
         choices[key]=c
     yield from sorted(choices.values(),key=lambda f:(f['width']*f['height'] or f['quality']**2,f['quality']),reverse=True)
 
+def youtube_session(opts):
+    from yt_dlp.extractor.youtube import YoutubeIE
+    session=YoutubeDL(opts,auto_init=False)
+    session.add_info_extractor(YoutubeIE())
+    return session
+
 def lookup(js, url, fast=True):
     from urllib.parse import urlparse
     opts=dict(quiet=True,format='bv*+ba/b',merge_output_format='mp4',no_warnings=True,noplaylist=True,playlistend=5,skip_download=True,cachedir=False,socket_timeout=12,retries=1,extractor_retries=1,js_runtimes={'quickjs':{'path':js}},ignore_no_formats_error=True)
     host=urlparse(url).hostname or ''
     youtube=any(host==d or host.endswith('.'+d) for d in ('youtube.com','youtu.be','youtube-nocookie.com'))
+    direct=youtube and fast and re.fullmatch(r'https://www[.]youtube[.]com/watch[?]v=[a-zA-Z0-9_-]{11}',url)
     if youtube:
         # Keep webpage, configs and all supported renditions even on the first pass.
         if fast:
-            opts.update(extractor_args={'youtube':{'skip':['translated_subs'],'player_skip':['initial_data']}},check_formats=False)
+            opts.update(extractor_args={'youtube':{'skip':['translated_subs','dash'],'player_skip':['initial_data']}},check_formats=False,socket_timeout=5,extractor_retries=0,retries=0)
         if os.getenv('LOCALCLIP_CACHE'):
             opts['cachedir']=os.environ['LOCALCLIP_CACHE']
     for attempt in range(2):
         try:
-            with YoutubeDL(opts) as y:
+            with (youtube_session(opts) if direct else YoutubeDL(opts)) as y:
                 found=list(clips(y.extract_info(url,download=False)))[:36]
             break
         except DownloadError as exc:
+            if youtube and fast:return lookup(js,url,False)
             transient=('connection aborted','connection reset','software caused','timed out','temporary failure','remote end closed')
             if attempt or not any(msg in str(exc).lower() for msg in transient):
-                if youtube and fast:return lookup(js,url,False)
                 raise
             time.sleep(0.7)
     if youtube and fast and not found:return lookup(js,url,False)
     return found
 
 def serve(js):
+    # Preload the single-site extractor before the first paste. No network or shared cookies.
+    try:
+        with contextlib.redirect_stdout(sys.stderr), youtube_session(dict(quiet=True,no_warnings=True)):
+            pass
+    except Exception:
+        pass
     # One URL per input line, one JSON array per output line. Exits when the app closes stdin.
     for line in sys.stdin:
         url=line.strip()

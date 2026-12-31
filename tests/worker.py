@@ -20,3 +20,24 @@ with patch.object(resolve.sys,'stdin',io.StringIO((url+'\n')*3)),patch.object(re
 assert [json.loads(line) for line in stdout.getvalue().splitlines()]==[[1],[],[2]]
 assert 'SECRET' not in stderr.getvalue()
 print('Worker reuse, error recovery, privacy and YouTube selection passed')
+
+def fast_session(self,link,download=False):
+    assert list(self._ies)==['Youtube']
+    assert self.params['extractor_retries']==0 and self.params['socket_timeout']==5
+    skip=self.params['extractor_args']['youtube']['skip']
+    assert 'dash' in skip and 'hls' not in skip
+    return fixture(self,link)
+
+with patch.object(resolve.YoutubeDL,'extract_info',fast_session):
+    assert resolve.lookup('fake',url)[0]['quality']==1080
+
+calls=[]
+def recover(self,link,download=False):
+    calls.append(len(self._ies))
+    if len(calls)==1:raise resolve.DownloadError('timed out')
+    assert 'extractor_args' not in self.params or not self.params['extractor_args']
+    return fixture(self,link)
+with patch.object(resolve.YoutubeDL,'extract_info',recover):
+    assert resolve.lookup('fake',url)[0]['quality']==1080
+    assert len(calls)==2 and calls[0]==1 and calls[1]>1
+print('YouTube single extractor, HLS and timeout recovery passed')

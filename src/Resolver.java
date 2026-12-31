@@ -66,7 +66,7 @@ class Resolver {
  static synchronized void remember(String url,JSONArray data){
   if(data.length()==0)return;
   recent.put(url,data.toString());
-  expiry.put(url,android.os.SystemClock.elapsedRealtime()+120000);
+  expiry.put(url,android.os.SystemClock.elapsedRealtime()+(url.startsWith("https://www.youtube.com/watch?v=")?600000:120000));
   if(recent.size()>6){String first=recent.keySet().iterator().next();recent.remove(first);expiry.remove(first);}
  }
  private static final Object lock=new Object();

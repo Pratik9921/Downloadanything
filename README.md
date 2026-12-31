@@ -1,4 +1,4 @@
-# LocalClip 5.3
+# LocalClip 5.4
 
 Android 10+ (API 29), ARM64. Native Java UI with a Python resolver, FFmpeg for separate tracks and LAME for MP3. Package ID `app.localclip.mp4`. This is a command-line Android project.
 
@@ -49,7 +49,7 @@ Paste or share a supported public video link to begin lookup. Choose Download vi
 
 Auto selects the highest pixel count among supported video formats with sound for that clip. The source platform may have compressed the upload. Lower resolutions remain optional. MP3 uses the separate audio source when available, buffers it in private cache and removes the temporary file after conversion. Otherwise the system media reader opens the original source.
 
-Equivalent YouTube watch, share and Shorts URLs reuse the same lookup. Six successful lookups can be kept in memory for two minutes. Refresh link skips this memory cache. Some sites still require manual playback in the browser.
+Equivalent YouTube watch, share and Shorts URLs reuse the same lookup. Six successful lookups can be kept in memory for ten minutes for canonical YouTube links and two minutes elsewhere. Refresh link skips this memory cache. Some sites still require manual playback in the browser.
 
 ## Version 5.2
 
@@ -59,8 +59,10 @@ Finite unencrypted HLS media playlists containing combined audio and video can b
 
 ## Version 5.3
 
-The app starts a Python worker in the background. It reuses imports between lookups, creates a fresh extractor session for each request and stops the worker after two idle minutes. A lookup timeout is 65 seconds. The runtime and merge libraries use the Android version code for extraction. The first launch after an update may take longer. YouTube keeps webpage and player configuration requests so a reduced set of formats is less likely. A failed or empty lookup can retry with normal site settings. Logcat shows counts, elapsed time and generic failures. External error text, links and tokens are excluded.
+The app starts a Python worker in the background. It reuses imports between lookups, creates a fresh extractor session for each request and stops the worker after two idle minutes. A lookup timeout is 65 seconds. The runtime and merge libraries use the Android version code for extraction. The first launch after an update may take longer. YouTube paste starts immediately. The worker preloads the YouTube extractor and registers only that site for canonical videos. The first pass skips unsupported DASH manifests, keeps HLS and uses a five-second socket timeout with no extra retries. This is a per-operation limit, not a total time guarantee. YouTube keeps webpage and player configuration requests so a reduced set of formats is less likely. A failed or empty lookup can retry with normal site settings. Logcat shows counts, elapsed time and generic failures. External error text, links and tokens are excluded.
 
 Sharing a link reuses the main screen. The in-app browser supports fullscreen playback when the site offers it. Browser settings enables third-party cookies for this session separately from Ad Block. Third-party cookies start off. Downloads reuses rows and asks before deleting a file from the device.
 
 The supplemental EasyList and EasyPrivacy rules in assets/easylist.txt exclude domain duplicates from assets/domains.txt. Run tools/filters.py from the project root with an EasyList checkout to regenerate this subset. Filter matches and site boundaries are approximate. The build runs offline tests. Android WebView, on-device speed, RAM and power usage still need device testing.
+
+The download arrow queues one request while checking. If YouTube returns no usable stream, Retry video runs another lookup without asking for playback. Browser fallback on other pages can start a queued download for a single detected MP4 present in the page markup. Ambiguous candidates require confirmation. Browser requests expire after 20 seconds. Leaving the activity cancels queued actions.
