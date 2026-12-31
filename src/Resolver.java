@@ -33,10 +33,25 @@ class Resolver {
   }
   done.createNewFile();return dir;
  }
+ static synchronized File installScript(Context c,File dir)throws IOException{
+  File script=new File(dir,"mods/lookup41.py");
+  if(script.isFile())return script;
+  File tmp=File.createTempFile("resolve",".tmp",script.getParentFile());
+  try{
+   try(InputStream in=c.getAssets().open("lookup.py");OutputStream out=new FileOutputStream(tmp)){
+    byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);
+   }
+   tmp.setReadOnly();
+   if(!tmp.renameTo(script))throw new IOException("Resolver update failed");
+   return script;
+  }finally{tmp.delete();}
+ }
  JSONArray find(Context c,String url)throws Exception{
   File dir=runtime(c);if(stopped)return new JSONArray();
+  // Keep the large runtime from 4.0. Install the updated resolver alongside the bundled modules.
+  File script=installScript(c,dir);
   String bin=c.getApplicationInfo().nativeLibraryDir;
-  ProcessBuilder b=new ProcessBuilder(bin+"/libpython.so","-B",dir+"/mods/resolve.py",bin+"/libqjs.so",url);
+  ProcessBuilder b=new ProcessBuilder(bin+"/libpython.so","-B",script.getAbsolutePath(),bin+"/libqjs.so",url);
   b.directory(dir);
   Map<String,String> env=b.environment();
   env.put("HOME",dir.toString());env.put("PYTHONHOME",dir+"/usr");env.put("PYTHONUTF8","1");

@@ -1,4 +1,4 @@
-import sys, json
+import sys, json, time
 from yt_dlp import YoutubeDL
 
 def headers(f):
@@ -29,6 +29,15 @@ def clips(info):
 
 if __name__=='__main__':
     opts=dict(quiet=True,no_warnings=True,noplaylist=True,playlistend=5,skip_download=True,cachedir=False,socket_timeout=12,retries=1,extractor_retries=1,js_runtimes={'quickjs':{'path':sys.argv[1]}},ignore_no_formats_error=True)
-    with YoutubeDL(opts) as y:
-        data=y.extract_info(sys.argv[2],download=False)
-        print(json.dumps(list(clips(data))[:36]))
+    from yt_dlp.utils import DownloadError
+    for attempt in range(2):
+        try:
+            with YoutubeDL(opts) as y:
+                data=y.extract_info(sys.argv[2],download=False)
+                print(json.dumps(list(clips(data))[:36]))
+            break
+        except DownloadError as exc:
+            transient=('connection aborted','connection reset','software caused','timed out','temporary failure','remote end closed')
+            if attempt or not any(msg in str(exc).lower() for msg in transient):
+                raise
+            time.sleep(0.7)

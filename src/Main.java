@@ -97,7 +97,7 @@ public class Main extends Activity {
   shortcuts.setVisibility(0);blocked=0;counter();info.clear();extra.setVisibility(8);
   if(web!=null){WebView old=web;web=null;root.removeView(old);old.stopLoading();old.destroy();}
   found.clear();index=0;actions.setVisibility(8);choose.setVisibility(8);details.setVisibility(8);
-  status.setText("LocalClip 4.0  •  MP4, MP3 & 4K merging\n\nPaste a public video link or share it to LocalClip. Save only videos you have permission to download.");
+  status.setText("LocalClip 4.1  •  MP4, MP3 & 4K merging\n\nPaste a public video link or share it to LocalClip. Save only videos you have permission to download.");
  }
  String name(int i){JSONObject result=info.get(found.get(i));if(result!=null)return result.optString("label")+"  ·  "+Links.host(found.get(i));Uri a=Uri.parse(found.get(i));String n=a.getLastPathSegment();return a.getHost()+"  /  "+(n==null?"video":n.replaceAll("[\\p{Cntrl}\\p{Cf}]",""));}
  void showResult(){
@@ -124,7 +124,10 @@ public class Main extends Activity {
      String link=item.optString("url");if(!Links.valid(link))continue;
      info.put(link,item);add(link);
     }
-    if(found.isEmpty())browse(input);
+    if(found.isEmpty()){
+     browse(input);
+     if("Instagram".equals(platform))status.setText("Instagram did not return an MP4. Tap Play below or try the original public Reel link.");
+    }
    });
   }).start();
  }
@@ -135,7 +138,7 @@ public class Main extends Activity {
   getSystemService(InputMethodManager.class).hideSoftInputFromWindow(url.getWindowToken(),0);url.clearFocus();
   shortcuts.setVisibility(8);
   if(Links.mp4(input)){add(input);return;}
-  String platform=Links.platform(input);if(!platform.isEmpty()){social(input,platform);return;}browse(input);
+  String platform=Links.platform(input);if(!platform.isEmpty()){social(Links.cleanReel(input),platform);return;}browse(input);
  }
  void browse(String input){
   status.setText("Tap Play below to detect a public MP4.");
@@ -170,7 +173,7 @@ public class Main extends Activity {
     try{JSONArray a=new JSONArray(value);for(int i=0;i<a.length();i++){JSONArray item=a.getJSONArray(i);String link=item.getString(0);if(Links.mp4(link)||item.optString(1).equalsIgnoreCase("video/mp4"))add(link);}}catch(Exception ignored){}
    });w.postDelayed(this,1800);
   }},800);
-  w.postDelayed(()->{if(web==w&&found.isEmpty()&&w.getProgress()==100)status.setText("No direct MP4 yet. Try Play. Protected and segmented streams are unsupported.");},14000);
+  w.postDelayed(()->{if(web==w&&found.isEmpty()&&w.getProgress()==100)status.setText("Instagram".equals(Links.platform(input))?"No video detected. Check whether this is a photo, a restricted post or a Reel. Try Play or Find MP4 again.":"No direct MP4 yet. Try Play. Protected and segmented streams are unsupported.");},14000);
  }
  void open(){
   Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(found.get(index))).setPackage("com.android.chrome");

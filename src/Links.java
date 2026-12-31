@@ -14,6 +14,12 @@ class Links {
  }
  static String host(String u){return valid(u)?URI.create(u).getHost().toLowerCase(Locale.ROOT).replaceFirst("\\.$",""):"";}
  static boolean is(String h,String d){return h.equals(d)||h.endsWith("."+d);}
+ static String cleanReel(String u){
+  if(!"Instagram".equals(platform(u)))return u;
+  String path=URI.create(u).getRawPath();
+  if(!path.matches("/(?:reel|reels|p)/[A-Za-z0-9_-]+/?"))return u;
+  return "https://www.instagram.com"+path+(path.endsWith("/")?"":"/");
+ }
  static String platform(String u){
   String h=host(u);
   if(is(h,"youtube.com")||is(h,"youtu.be")||is(h,"youtube-nocookie.com"))return "YouTube";

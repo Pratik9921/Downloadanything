@@ -15,6 +15,7 @@ sdk="$work/android-35/android.jar"
 unzip -q "$cache/video.zip" -d mods
 unzip -q "$cache/ejs.zip" -d mods
 cp "$root/src/resolve.py" mods/
+cp "$root/src/resolve.py" assets/lookup.py
 cp "$root"/assets/*.txt assets/
 unzip -p "$cache/library.aar" jni/arm64-v8a/libpython.zip.so > assets/py.zip
 unzip -p "$cache/ff.aar" jni/arm64-v8a/libffmpeg.zip.so > ff.zip
@@ -27,14 +28,14 @@ python3 "$root/tools/bundle.py"
 python3 "$root/tools/native.py"
 java -jar "$cache/ecj.jar" -8 -proc:none -classpath "$sdk:jna.jar" -d classes "$root"/src/*.java
 java -jar "$cache/ecj.jar" -8 -proc:none -cp classes:jna.jar -d tests "$root"/tests/*.java
-for test in Test Checks FilterTest ResumeTest; do
+for test in Test Checks FilterTest ResumeTest RetryTest; do
  java -ea -cp tests:classes app.localclip.mp4.$test
 done
 d8 --min-api 29 --lib "$sdk" --output dex jna.jar classes/app/localclip/mp4/*.class
 aapt2 compile --dir "$root/res" -o res.zip
 aapt2 link -I "$sdk" --manifest "$root/AndroidManifest.xml" -o unsigned.apk res.zip
 zip -jq unsigned.apk dex/classes.dex
-zip -q unsigned.apk lib/arm64-v8a/*.so assets/*.txt
+zip -q unsigned.apk lib/arm64-v8a/*.so assets/*.txt assets/lookup.py
 zip -0q unsigned.apk assets/runtime.zip assets/merge.zip
 zipalign -f 4 unsigned.apk aligned.apk
 out="$root/dist/LocalClip.apk"

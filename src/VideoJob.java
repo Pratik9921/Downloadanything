@@ -43,8 +43,10 @@ public class VideoJob extends Service {
    JSONObject obj=new JSONObject(i.getStringExtra("item"));
    boolean split=obj.has("audio");
    if(split){
-    try(OutputStream out=new FileOutputStream(video)){t.get(obj.getString("url"),headers(obj.optJSONObject("headers")),out,"Video 1/2");}
-    try(OutputStream out=new FileOutputStream(audio)){t.get(obj.getString("audio"),headers(obj.optJSONObject("audioHeaders")),out,"Audio 2/2");}
+    t.parallel(
+     ()->{try(OutputStream out=new FileOutputStream(video)){t.get(obj.getString("url"),headers(obj.optJSONObject("headers")),out,"Video");}},
+     ()->{try(OutputStream out=new FileOutputStream(audio)){t.get(obj.getString("audio"),headers(obj.optJSONObject("audioHeaders")),out,"Audio");}}
+    );
     t.waitForResume();merging=true;t.paused=false;t.message="Merging audio and video…";
    }
    String file="LocalClip-"+System.currentTimeMillis()+".mp4";

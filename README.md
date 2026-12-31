@@ -1,4 +1,4 @@
-# LocalClip 4.0
+# LocalClip 4.1
 
 Android 10+ (API 29), ARM64. Native Java UI with a Python resolver, FFmpeg for separate tracks and LAME for MP3. Package ID `app.localclip.mp4`. This is a command-line Android project.
 
@@ -32,3 +32,7 @@ Each checkout generates a local debug key in `.keys/` on first build. Reuse that
 Use media you have permission to save. Public links may fail or expire. The app does not handle DRM or private account access. Pause/resume is session-scoped and depends on server behavior. Merging can require about twice the output size in free storage. A successful build and desktop tests cannot establish device compatibility or support for every site. Test on Android before release.
 
 See `assets/Credits.txt` and the included notices. Third-party dependencies are fetched at build time. Review redistribution requirements before publishing builds.
+
+## Version 4.1
+
+Video and audio transfers now run concurrently for separate tracks. The speed indicator measures combined throughput in decimal MB/s. Temporary network errors during downloads trigger up to three retries with backoff. A server must honor byte ranges to continue from an existing offset. Changed files, expired links and invalid range responses stop the transfer. Instagram post URLs are normalized before public lookup. A transient lookup error can be retried once within the existing timeout. Neither a particular speed nor media availability is guaranteed.
