@@ -1,6 +1,7 @@
-LocalClip 5.2
+LocalClip 5.3
 Ad filtering: domain-only rules extracted, combined and sorted from EasyList and EasyPrivacy, 31 Dec 2026, by the EasyList authors, https://easylist.to/ . The adapted list in domains.txt is licensed under CC BY-SA 3.0 https://creativecommons.org/licenses/by-sa/3.0/
 MP3 encoding: dynamically linked LAME (https://lame.sourceforge.io/), LGPL. Library binary from io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1. Source https://sourceforge.net/projects/lame/files/lame/ . Library replacement and debugging of modifications permitted.
 JNA 5.17.0, Apache License 2.0 https://github.com/java-native-access/jna
 Public link lookup: yt-dlp and yt-dlp-ejs, licenses included in runtime.zip. Python & QuickJS Android binaries from io.github.junkfood02.youtubedl-android:library:0.18.1.
 FFmpeg Android binaries and shared libraries from io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1 (https://github.com/JunkFood02/youtubedl-android). FFmpeg sources https://ffmpeg.org/download.html . FFmpeg executable runs separately on local files.
+EasyList and EasyPrivacy (subset): https://easylist.to, GPLv3 / CC BY-SA 3.0

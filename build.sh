@@ -17,6 +17,7 @@ unzip -q "$cache/ejs.zip" -d mods
 cp "$root/src/resolve.py" mods/
 cp "$root/src/resolve.py" assets/lookup.py
 PYTHONPATH=mods python3 -B "$root/tests/quality.py"
+PYTHONPATH=mods python3 -B "$root/tests/worker.py"
 cp "$root"/assets/*.txt assets/
 unzip -p "$cache/library.aar" jni/arm64-v8a/libpython.zip.so > assets/py.zip
 unzip -p "$cache/ff.aar" jni/arm64-v8a/libffmpeg.zip.so > ff.zip

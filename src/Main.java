@@ -36,7 +36,14 @@ public class Main extends Activity {
   homeTab.setBackground(box(files?bg:0xff133438));filesTab.setBackground(box(files?0xff133438:bg));
   if(files){getSystemService(InputMethodManager.class).hideSoftInputFromWindow(url.getWindowToken(),0);library.load();}
  }
- public void onBackPressed(){if(library.getVisibility()==0)tab(false);else if(web!=null)clear();else super.onBackPressed();}
+ View fullscreen; WebChromeClient.CustomViewCallback fullscreenDone;
+ void exitFullscreen(){
+  if(fullscreen==null)return;
+  ((ViewGroup)getWindow().getDecorView()).removeView(fullscreen);fullscreen=null;
+  getWindow().getDecorView().setSystemUiVisibility(0);
+  WebChromeClient.CustomViewCallback done=fullscreenDone;fullscreenDone=null;if(done!=null)done.onCustomViewHidden();
+ }
+ public void onBackPressed(){if(fullscreen!=null)exitFullscreen();else if(library.getVisibility()==0)tab(false);else if(web!=null)clear();else super.onBackPressed();}
  String quality(int n){
   JSONObject x=info.get(found.get(n));if(x==null)return "Original";
   int q=x.optInt("quality");
@@ -84,7 +91,8 @@ public class Main extends Activity {
   home=new ScrollView(this);home.setVerticalScrollBarEnabled(false);outer.addView(home,new LinearLayout.LayoutParams(-1,0,1));
   library=new LibraryPage(this);outer.addView(library,new LinearLayout.LayoutParams(-1,0,1));
   root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(0,dp(8),0,dp(14));home.addView(root);
-  new Thread(()->{try(java.io.InputStream input=getAssets().open("domains.txt")){Links.load(input);}catch(Exception ignored){}}).start();
+  new Thread(()->{try(java.io.InputStream input=getAssets().open("domains.txt")){Links.load(input);}catch(Exception ignored){}
+   try(java.io.InputStream input=getAssets().open("easylist.txt")){Filters.load(input);}catch(Exception e){android.util.Log.w("LocalClip","Filters not loaded");}}).start();
   dash=row();dash.setBackground(blend(0xff22376a,0xff103438));dash.setPadding(dp(12),dp(10),dp(4),dp(10));
   LinearLayout words=new LinearLayout(this);words.setOrientation(LinearLayout.VERTICAL);
   heading=label("Save a video",23,ink);heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);words.addView(heading);
@@ -118,17 +126,35 @@ public class Main extends Activity {
   button(toolsRow,"WhatsApp",false,v->LocalMedia.menu(this));
   TextView supported=label("Supported sites   ›",14,mint);supported.setMinHeight(dp(44));supported.setGravity(Gravity.CENTER_VERTICAL);shortcuts.addView(supported);
   supported.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Supported links").setMessage("Public videos from YouTube, Instagram, Facebook, X, Pinterest, Reddit, Vimeo, Dailymotion, LinkedIn, Snapchat Spotlight, TikTok and Telegram. Other public HTTPS links use site-specific or generic extraction first, then the in-app browser. Standard unencrypted HLS videos are supported. Private and protected streams are unavailable.").setPositiveButton("Done",null).show());
-  footer=row();count=label("",12,dim);footer.addView(count);
+  footer=row();count=label("",12,dim);footer.addView(count,new LinearLayout.LayoutParams(0,-2,1));
+  TextView privacy=label("Browser settings",13,mint);privacy.setGravity(Gravity.CENTER);privacy.setMinHeight(dp(48));privacy.setOnClickListener(v->privacySettings());footer.addView(privacy);
   LinearLayout nav=new LinearLayout(this);outer.addView(nav,-1,-2);
   homeTab=button(nav,"Home",false,v->tab(false));filesTab=button(nav,"Downloads",false,v->tab(true));
   tab(false);job.post(refresh);
   toggle.setOnCheckedChangeListener((b,on)->{blocking=on;getPreferences(0).edit().putBoolean("block",on).apply();if(web!=null)scan();else counter();});
   clear();
   url.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int b,int c){} public void onTextChanged(CharSequence t,int a,int b,int c){paste.setText(t.length()>0?"Clear":"Paste");clear();String input=t.toString().trim();if(c>1&&Links.valid(input)&&(Links.mp4(input)||!Links.platform(input).isEmpty()||Links.publicPage(input)))url.postDelayed(autoLookup,350);} public void afterTextChanged(android.text.Editable t){}});
-  new Thread(()->{try{Resolver.runtime(getApplicationContext());}catch(Exception ignored){}}).start();
+  new Thread(()->{try{Resolver.warm(getApplicationContext());}catch(Exception ignored){}}).start();
   if(Intent.ACTION_SEND.equals(getIntent().getAction()))fill(getIntent().getCharSequenceExtra(Intent.EXTRA_TEXT));
  }
  TextView job,video; LinearLayout shortcuts;
+ protected void onNewIntent(Intent i){
+  super.onNewIntent(i);setIntent(i);
+  if(Intent.ACTION_SEND.equals(i.getAction())){home.scrollTo(0,0);tab(false);fill(i.getCharSequenceExtra(Intent.EXTRA_TEXT));}
+ }
+ boolean thirdParty;
+ void privacySettings(){
+  Switch cookies=new Switch(this);
+  cookies.setText("Third-party cookies  ");
+  cookies.setChecked(thirdParty);cookies.setPadding(dp(23),dp(14),dp(23),dp(10));
+  new AlertDialog.Builder(this).setTitle("Browser settings")
+   .setMessage("Off by default. Some embedded players need cookies. Enabling them can allow tracking across sites for this session. Ad Block stays independent.")
+   .setView(cookies).setNegativeButton("Cancel",null).setPositiveButton("Apply",(d,k)->{
+    boolean changed=thirdParty!=cookies.isChecked();
+    thirdParty=cookies.isChecked();
+    if(changed&&web!=null){CookieManager.getInstance().setAcceptThirdPartyCookies(web,thirdParty);web.reload();}
+   }).show();
+ }
  void manage(){
   Transfer t=VideoJob.active;
   if(t==null){if(VideoJob.saved!=null)LibraryPage.open(this,VideoJob.saved,"video/mp4");else VideoJob.result="";return;}
@@ -203,6 +229,7 @@ public class Main extends Activity {
   audio(Uri.parse(link),h==null?"{}":h.toString(),dedicated,!dedicated&&obj!=null&&obj.optBoolean("hls"));
  }
  void clear(){
+  exitFullscreen();
   url.removeCallbacks(autoLookup);waiting=0;find.setVisibility(8);
   if(resolver!=null){resolver.stop();resolver=null;}
   if(picker!=null)picker.dismiss();
@@ -270,19 +297,42 @@ public class Main extends Activity {
   status.setText("Tap Play below to detect a public MP4.");
   final WebView w=new WebView(this);web=w;root.addView(w,root.indexOfChild(footer),new LinearLayout.LayoutParams(-1,Math.max(dp(370),getResources().getDisplayMetrics().heightPixels*2/3)));
   WebSettings s=w.getSettings();s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-  CookieManager.getInstance().setAcceptThirdPartyCookies(w,false);
+  CookieManager.getInstance().setAcceptThirdPartyCookies(w,thirdParty);
+  final java.util.concurrent.atomic.AtomicReference<String> page=new java.util.concurrent.atomic.AtomicReference<>(Links.host(input));
   s.setSupportMultipleWindows(true);
-  w.setWebChromeClient(new WebChromeClient(){public boolean onCreateWindow(WebView v,boolean dialog,boolean gesture,android.os.Message m){
+  // Let the page scroll inside the outer ScrollView.
+  w.setOnTouchListener(new View.OnTouchListener(){
+   float last;
+   public boolean onTouch(View v,MotionEvent event){
+    int action=event.getActionMasked();
+    float y=event.getY();
+    boolean inner=action==MotionEvent.ACTION_DOWN||event.getPointerCount()>1||
+      (action==MotionEvent.ACTION_MOVE&&v.canScrollVertically(y<last?1:-1));
+    if(v.getParent()!=null)v.getParent().requestDisallowInterceptTouchEvent(inner);
+    last=y;return false;
+   }
+  });
+  w.setWebChromeClient(new WebChromeClient(){
+   public void onShowCustomView(View view,CustomViewCallback callback){
+    if(web!=w||fullscreen!=null){callback.onCustomViewHidden();return;}
+    fullscreen=view;fullscreenDone=callback;view.setBackgroundColor(0xff000000);
+    ((ViewGroup)getWindow().getDecorView()).addView(view,new ViewGroup.LayoutParams(-1,-1));
+    getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+   }
+   public void onHideCustomView(){exitFullscreen();}
+   public boolean onCreateWindow(WebView v,boolean dialog,boolean gesture,android.os.Message m){
    if(blocking){blocked++;counter();}return false;
   }});
   s.setSupportMultipleWindows(blocking);
   w.setWebViewClient(new WebViewClient(){
+   public void onPageStarted(WebView view,String link,android.graphics.Bitmap icon){page.set(Links.host(link));}
    public void onPageFinished(WebView view,String link){
     if(web==view&&blocking)view.evaluateJavascript("(()=>{let s=document.createElement('style');s.textContent='ins.adsbygoogle,iframe[src*=doubleclick],div[id^=div-gpt-ad],.ad-banner,.adsbygoogle,.ad-container,[data-ad-slot],.advertisement{display:none!important}';document.documentElement.appendChild(s)})()",null);
+    if(web==view&&blocking&&!Filters.css.isEmpty())view.evaluateJavascript("(()=>{let s=document.createElement('style');s.textContent="+JSONObject.quote(Filters.css)+";document.documentElement.appendChild(s)})()",null);
    }
    public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest r){if(blocking&&Links.ad(r.getUrl().getHost(),r.getUrl().getPath())){blocked++;counter();return true;}return !Links.valid(r.getUrl().toString());}
    public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest r){
-    if(blocking&&Links.ad(r.getUrl().getHost(),r.getUrl().getPath())){
+    if(blocking&&!r.isForMainFrame()&&Filters.blocked(r.getUrl().getHost(),r.getUrl().getPath(),page.get())){
      runOnUiThread(()->{if(web==w){blocked++;counter();}});
      return new WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0]));
     }

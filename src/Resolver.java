@@ -3,7 +3,8 @@ import android.content.Context;
 import java.io.*;
 import java.util.*;
 import java.util.zip.*;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
+import android.util.Log;
 import org.json.*;
 class Resolver {
  private volatile Process process;
@@ -13,7 +14,9 @@ class Resolver {
   return unpack(c,"runtime.zip","engine4");
  }
  static synchronized File unpack(Context c,String asset,String name)throws Exception{
-  File dir=new File(c.getNoBackupFilesDir(),name);
+  long version=c.getPackageManager().getPackageInfo(c.getPackageName(),0).getLongVersionCode();
+  String current=name+"-v"+version;
+  File dir=new File(c.getNoBackupFilesDir(),current);
   File done=new File(dir,"ready");
   if(done.exists())return dir;
   dir.mkdirs();
@@ -31,10 +34,18 @@ class Resolver {
     file.setReadOnly();
    }
   }
-  done.createNewFile();return dir;
+  done.createNewFile();
+  File[] old=c.getNoBackupFilesDir().listFiles();
+  if(old!=null)for(File f:old)if((f.getName().equals(name)||f.getName().startsWith(name+"-v"))&&!f.getName().equals(current))delete(f);
+  return dir;
+ }
+ private static void delete(File f){
+  File[] children=f.listFiles();
+  if(children!=null)for(File child:children)delete(child);
+  f.delete();
  }
  static synchronized File installScript(Context c,File dir)throws IOException{
-  File script=new File(dir,"mods/lookup52.py");
+  File script=new File(dir,"mods/lookup.py");
   if(script.isFile())return script;
   File tmp=File.createTempFile("resolve",".tmp",script.getParentFile());
   try{
@@ -58,28 +69,87 @@ class Resolver {
   expiry.put(url,android.os.SystemClock.elapsedRealtime()+120000);
   if(recent.size()>6){String first=recent.keySet().iterator().next();recent.remove(first);expiry.remove(first);}
  }
- JSONArray find(Context c,String url,boolean fresh)throws Exception{
-  JSONArray hit=fresh?null:cached(url);
-  if(hit!=null)return hit;
-  File dir=runtime(c);if(stopped)return new JSONArray();
-  // Keep the large runtime from 4.0. Install the updated resolver alongside the bundled modules.
+ private static final Object lock=new Object();
+ private static Process server;
+ private static BufferedWriter requests;
+ private static BufferedReader replies;
+ private static final ScheduledThreadPoolExecutor timer=new ScheduledThreadPoolExecutor(2);
+ private static ScheduledFuture<?> idle;
+ private static long generation;
+ static {timer.setRemoveOnCancelPolicy(true);}
+ private static void retire(){
+  if(server!=null)server.destroyForcibly();
+  server=null;requests=null;replies=null;
+ }
+ private static void cancelIdle(){
+  generation++;
+  if(idle!=null)idle.cancel(false);
+  idle=null;
+ }
+ private static void scheduleIdle(){
+  cancelIdle();
+  long ticket=generation;
+  idle=timer.schedule(()->{
+   synchronized(lock){if(ticket==generation)retire();}
+  },120,TimeUnit.SECONDS);
+ }
+ // Caller must hold lock.
+ private static void ensureServer(Context c)throws Exception{
+  cancelIdle();
+  if(server!=null&&server.isAlive())return;
+  retire();
+  File dir=runtime(c);
   File script=installScript(c,dir);
   String bin=c.getApplicationInfo().nativeLibraryDir;
-  ProcessBuilder b=new ProcessBuilder(bin+"/libpython.so","-B",script.getAbsolutePath(),bin+"/libqjs.so",url);
+  ProcessBuilder b=new ProcessBuilder(bin+"/libpython.so","-u",script.getAbsolutePath(),bin+"/libqjs.so");
   b.directory(dir);
   Map<String,String> env=b.environment();
   env.put("LOCALCLIP_CACHE",new File(c.getCacheDir(),"resolver").getPath());env.put("HOME",dir.toString());env.put("PYTHONHOME",dir+"/usr");env.put("PYTHONUTF8","1");
   env.put("LD_LIBRARY_PATH",dir+"/usr/lib");env.put("SSL_CERT_FILE",dir+"/usr/etc/tls/cert.pem");env.put("TMPDIR",c.getCacheDir().toString());
-  File result=File.createTempFile("clips",".json",c.getCacheDir());
-  try{
-   b.redirectError(new File("/dev/null"));b.redirectOutput(result);
-   process=b.start();if(stopped||!process.waitFor(65,TimeUnit.SECONDS))return new JSONArray();
-   if(process.exitValue()!=0||result.length()>1000000)return new JSONArray();
-   byte[] data=new byte[(int)result.length()];
-   try(DataInputStream input=new DataInputStream(new FileInputStream(result))){input.readFully(data);}
-   JSONArray items=new JSONArray(new String(data,"UTF-8"));
-   if(!stopped)remember(url,items);
-   return items;
-  }finally{if(process!=null)process.destroyForcibly();result.delete();}
+  // Never forward external stderr to Logcat. It can include URLs and cookies.
+  b.redirectError(new File("/dev/null"));
+  Process p=b.start();
+  server=p;
+  requests=new BufferedWriter(new OutputStreamWriter(p.getOutputStream(),"UTF-8"));
+  replies=new BufferedReader(new InputStreamReader(p.getInputStream(),"UTF-8"));
+ }
+ static void warm(Context c){
+  synchronized(lock){
+   try{ensureServer(c);scheduleIdle();}
+   catch(Exception e){retire();Log.w("LocalClip","Resolver warm-up failed");}
+  }
+ }
+ JSONArray find(Context c,String url,boolean fresh)throws Exception{
+  if(stopped||!Links.valid(url))return new JSONArray();
+  JSONArray hit=fresh?null:cached(url);
+  if(hit!=null)return hit;
+  synchronized(lock){
+   if(stopped)return new JSONArray();
+   long start=android.os.SystemClock.elapsedRealtime();
+   try{
+    ensureServer(c);
+    Process p=server;process=p;
+    ScheduledFuture<?> timeout=timer.schedule(()->p.destroyForcibly(),65,TimeUnit.SECONDS);
+    try{
+     if(stopped)return new JSONArray();
+     requests.write(url);requests.newLine();requests.flush();
+     String line=replies.readLine();
+     if(line==null||line.length()>1000000)throw new IOException("Resolver stopped");
+     JSONArray items=new JSONArray(line);
+     if(!stopped){
+      remember(url,items);
+      Log.d("LocalClip","Resolver results="+items.length()+" elapsedMs="+(android.os.SystemClock.elapsedRealtime()-start));
+     }
+     return items;
+    }finally{timeout.cancel(false);process=null;}
+   }catch(Exception e){
+    retire();
+    if(!stopped)Log.w("LocalClip","Resolver unavailable or timed out");
+    return new JSONArray();
+   }finally{
+    if(stopped)retire();
+    else if(server!=null)scheduleIdle();
+   }
+  }
  }
 }

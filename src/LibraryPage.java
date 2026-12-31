@@ -32,6 +32,43 @@ final class LibraryPage extends LinearLayout {
   list=new ListView(m);list.setDivider(null);list.setDividerHeight(m.dp(9));list.setEmptyView(empty);
   addView(list,new LayoutParams(-1,0,1));
  }
+ private class Row {
+  final LinearLayout view=new LinearLayout(m);
+  final ImageView image=new ImageView(m);
+  final TextView name=m.label("",14,m.ink),meta=m.label("",12,m.dim),share=action("Share",m.mint),delete=action("Delete",0xffffbd94);
+  Row(){
+   int p=m.dp(10);
+   view.setGravity(Gravity.CENTER_VERTICAL);view.setBackground(m.box(m.panel));view.setPadding(p,p,p,p);
+   image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setBackground(m.box(m.bg));image.setClipToOutline(true);
+   view.addView(image,m.dp(60),m.dp(60));
+   LinearLayout col=new LinearLayout(m);col.setOrientation(VERTICAL);col.setPadding(p,0,0,0);
+   name.setMaxLines(2);name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);col.addView(name);
+   meta.setPadding(m.dp(4),0,0,m.dp(5));col.addView(meta);
+   view.addView(col,new LayoutParams(0,-2,1));
+   view.addView(share);view.addView(delete);view.setTag(this);
+  }
+ }
+ private TextView action(String text,int color){
+  TextView t=m.label(text,13,color);t.setMinHeight(m.dp(48));t.setMinWidth(m.dp(48));t.setGravity(Gravity.CENTER);return t;
+ }
+ private void confirmDelete(Item item){
+  new android.app.AlertDialog.Builder(m).setTitle("Delete this file?").setMessage(item.name+"\n\nThis removes the file from your phone.")
+   .setNegativeButton("Cancel",null)
+   .setPositiveButton("Delete",(d,w)->{
+    if(pool.isShutdown())return;
+    pool.execute(()->{
+     try{
+      if(m.getContentResolver().delete(item.uri,null,null)!=1)throw new IllegalStateException();
+      cache.remove(item.uri.toString());
+      m.runOnUiThread(()->{
+       if(item.uri.equals(VideoJob.saved)){VideoJob.saved=null;VideoJob.result="";}
+       if(item.uri.equals(AudioJob.saved)){AudioJob.saved=null;AudioJob.status="";}
+       if(!m.isDestroyed()&&!pool.isShutdown()){load();m.toast("File deleted");}
+      });
+     }catch(Exception e){m.runOnUiThread(()->m.toast("Cannot delete here. Use the Files app."));}
+    });
+   }).show();
+ }
  void load(){
   int seq=++generation;empty.setText("Loading saved files…");
   pool.execute(()->{
@@ -57,24 +94,26 @@ final class LibraryPage extends LinearLayout {
      public Item getItem(int pos){return data.get(pos);}
      public View getView(int pos,View old,ViewGroup parent){
       Item item=getItem(pos);
-      LinearLayout row=new LinearLayout(m);row.setGravity(Gravity.CENTER_VERTICAL);row.setBackground(m.box(m.panel));int p=m.dp(10);row.setPadding(p,p,p,p);
-      ImageView image=new ImageView(m);image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setBackground(m.box(m.bg));image.setClipToOutline(true);
-      image.setImageResource(item.mime.startsWith("audio")?android.R.drawable.ic_media_play:android.R.drawable.ic_menu_gallery);
-      row.addView(image,m.dp(60),m.dp(60));
-      String key=item.uri.toString();Bitmap bmp=cache.get(key);
-      if(bmp!=null)image.setImageBitmap(bmp);
-      else if(!item.mime.startsWith("audio")&&!pool.isShutdown())pool.execute(()->{
-       try{Bitmap b=m.getContentResolver().loadThumbnail(item.uri,new Size(180,180),null);cache.put(key,b);image.post(()->image.setImageBitmap(b));}catch(Exception ignored){}
-      });
-      LinearLayout col=new LinearLayout(m);col.setOrientation(VERTICAL);col.setPadding(p,0,0,0);
-      TextView name=m.label(item.name,14,m.ink);name.setMaxLines(2);name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);col.addView(name);
-      TextView meta=m.label(item.meta,12,m.dim);meta.setPadding(m.dp(4),0,0,m.dp(5));col.addView(meta);row.addView(col,new LayoutParams(0,-2,1));
-      TextView share=m.label("Share",13,m.mint);share.setMinHeight(m.dp(48));share.setGravity(Gravity.CENTER);
-      share.setOnClickListener(v->{
+      Row h=old==null?new Row():(Row)old.getTag();
+      String key=item.uri.toString();
+      h.image.setTag(key);
+      Bitmap bmp=cache.get(key);
+      if(bmp!=null)h.image.setImageBitmap(bmp);
+      else{
+       h.image.setImageResource(item.mime.startsWith("audio")?android.R.drawable.ic_media_play:android.R.drawable.ic_menu_gallery);
+       final ImageView image=h.image;
+       if(!item.mime.startsWith("audio")&&!pool.isShutdown())pool.execute(()->{
+        try{Bitmap b=m.getContentResolver().loadThumbnail(item.uri,new Size(180,180),null);cache.put(key,b);image.post(()->{if(key.equals(image.getTag()))image.setImageBitmap(b);});}catch(Exception ignored){}
+       });
+      }
+      h.name.setText(item.name);h.meta.setText(item.meta);
+      h.share.setOnClickListener(v->{
        Intent send=new Intent(Intent.ACTION_SEND).setType(item.mime).putExtra(Intent.EXTRA_STREAM,item.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
        m.startActivity(Intent.createChooser(send,"Share file"));
       });
-      row.addView(share);row.setOnClickListener(v->open(m,item.uri,item.mime));return row;
+      h.delete.setOnClickListener(v->confirmDelete(item));
+      h.view.setOnClickListener(v->open(m,item.uri,item.mime));
+      return h.view;
      }
     });
    });

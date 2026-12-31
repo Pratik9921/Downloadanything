@@ -1,5 +1,7 @@
-import sys, json, time
+import sys, json, time, contextlib
+import os
 from yt_dlp import YoutubeDL
+from yt_dlp.utils import DownloadError
 
 def headers(f):
     return {k:v for k,v in (f.get('http_headers') or {}).items() if k.lower() in ('user-agent','referer','origin') and '\r' not in v and '\n' not in v}
@@ -41,26 +43,43 @@ def clips(info):
         choices[key]=c
     yield from sorted(choices.values(),key=lambda f:(f['width']*f['height'] or f['quality']**2,f['quality']),reverse=True)
 
-if __name__=='__main__':
-    opts=dict(quiet=True,format='bv*+ba/b',merge_output_format='mp4',no_warnings=True,noplaylist=True,playlistend=5,skip_download=True,cachedir=False,socket_timeout=12,retries=1,extractor_retries=1,js_runtimes={'quickjs':{'path':sys.argv[1]}},ignore_no_formats_error=True)
-    from yt_dlp.utils import DownloadError
+def lookup(js, url, fast=True):
     from urllib.parse import urlparse
-    host=urlparse(sys.argv[2]).hostname or ''
+    opts=dict(quiet=True,format='bv*+ba/b',merge_output_format='mp4',no_warnings=True,noplaylist=True,playlistend=5,skip_download=True,cachedir=False,socket_timeout=12,retries=1,extractor_retries=1,js_runtimes={'quickjs':{'path':js}},ignore_no_formats_error=True)
+    host=urlparse(url).hostname or ''
     youtube=any(host==d or host.endswith('.'+d) for d in ('youtube.com','youtu.be','youtube-nocookie.com'))
     if youtube:
-        # Only direct HTTPS media is consumed. Skip HLS and extra metadata requests.
-        opts.update(extractor_args={'youtube':{'skip':['hls','translated_subs'],'player_skip':['initial_data']}},check_formats=False)
-        import os
+        # Keep webpage, configs and all supported renditions even on the first pass.
+        if fast:
+            opts.update(extractor_args={'youtube':{'skip':['translated_subs'],'player_skip':['initial_data']}},check_formats=False)
         if os.getenv('LOCALCLIP_CACHE'):
             opts['cachedir']=os.environ['LOCALCLIP_CACHE']
     for attempt in range(2):
         try:
             with YoutubeDL(opts) as y:
-                data=y.extract_info(sys.argv[2],download=False)
-                print(json.dumps(list(clips(data))[:36]))
+                found=list(clips(y.extract_info(url,download=False)))[:36]
             break
         except DownloadError as exc:
             transient=('connection aborted','connection reset','software caused','timed out','temporary failure','remote end closed')
             if attempt or not any(msg in str(exc).lower() for msg in transient):
+                if youtube and fast:return lookup(js,url,False)
                 raise
             time.sleep(0.7)
+    if youtube and fast and not found:return lookup(js,url,False)
+    return found
+
+def serve(js):
+    # One URL per input line, one JSON array per output line. Exits when the app closes stdin.
+    for line in sys.stdin:
+        url=line.strip()
+        if not url:continue
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                found=lookup(js,url)
+        except Exception:
+            print('lookup failed',file=sys.stderr,flush=True)
+            found=[]
+        print(json.dumps(found),flush=True)
+
+if __name__=='__main__':
+    serve(sys.argv[1])

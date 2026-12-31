@@ -1,4 +1,4 @@
-# LocalClip 5.2
+# LocalClip 5.3
 
 Android 10+ (API 29), ARM64. Native Java UI with a Python resolver, FFmpeg for separate tracks and LAME for MP3. Package ID `app.localclip.mp4`. This is a command-line Android project.
 
@@ -56,3 +56,11 @@ Equivalent YouTube watch, share and Shorts URLs reuse the same lookup. Six succe
 Public HTTPS pages on additional domains now use the bundled yt-dlp site extractors or the generic extractor before WebView fallback. Pasting or sharing a link initiates lookup and may load the page. Only use trusted URLs and authorized media. Direct MP4 and separate audio/video remain supported. The lookup uses format preference `bv*+ba/b` and the Android app manages downloads and MP4 output.
 
 Finite unencrypted HLS media playlists containing combined audio and video can be saved through a temporary file. Separate HLS renditions, byte-range playlists, discontinuities, live broadcasts, DRM and access-controlled pages are unsupported. Some pages still require tapping Play in the in-app browser. The app does not provide private browsing. Saved files can be visible in Downloads and other media apps.
+
+## Version 5.3
+
+The app starts a Python worker in the background. It reuses imports between lookups, creates a fresh extractor session for each request and stops the worker after two idle minutes. A lookup timeout is 65 seconds. The runtime and merge libraries use the Android version code for extraction. The first launch after an update may take longer. YouTube keeps webpage and player configuration requests so a reduced set of formats is less likely. A failed or empty lookup can retry with normal site settings. Logcat shows counts, elapsed time and generic failures. External error text, links and tokens are excluded.
+
+Sharing a link reuses the main screen. The in-app browser supports fullscreen playback when the site offers it. Browser settings enables third-party cookies for this session separately from Ad Block. Third-party cookies start off. Downloads reuses rows and asks before deleting a file from the device.
+
+The supplemental EasyList and EasyPrivacy rules in assets/easylist.txt exclude domain duplicates from assets/domains.txt. Run tools/filters.py from the project root with an EasyList checkout to regenerate this subset. Filter matches and site boundaries are approximate. The build runs offline tests. Android WebView, on-device speed, RAM and power usage still need device testing.
