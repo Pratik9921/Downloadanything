@@ -50,14 +50,12 @@ public class VideoJob extends Service {
     t.waitForResume();merging=true;t.paused=false;t.percent=-1;t.message="Preparing MP4…";
    }else if(split){
     t.parallel(
-     ()->{try(OutputStream out=new BufferedOutputStream(new FileOutputStream(video),131072)){t.get(obj.getString("url"),headers(obj.optJSONObject("headers")),out,"Video");}},
-     ()->{try(OutputStream out=new BufferedOutputStream(new FileOutputStream(audio),131072)){t.get(obj.getString("audio"),headers(obj.optJSONObject("audioHeaders")),out,"Audio");}}
+     ()->t.getFast(obj.getString("url"),headers(obj.optJSONObject("headers")),video,"Video"),
+     ()->t.getFast(obj.getString("audio"),headers(obj.optJSONObject("audioHeaders")),audio,"Audio")
     );
     t.waitForResume();merging=true;t.paused=false;t.percent=-1;t.message="Finishing video…";
    }else if(convert){
-    try(OutputStream out=new BufferedOutputStream(new FileOutputStream(video),262144)){
-     t.get(obj.getString("url"),headers(obj.optJSONObject("headers")),out,"Video");
-    }
+    t.getFast(obj.getString("url"),headers(obj.optJSONObject("headers")),video,"Video");
     t.waitForResume();merging=true;t.paused=false;t.percent=-1;t.message="Preparing audio…";
    }
    String title=obj.optString("title","LocalClip").replaceAll("[^\\p{L}\\p{M}\\p{N} _-]","").trim();
@@ -101,11 +99,20 @@ public class VideoJob extends Service {
      copyToMedia(t,merged,r,target);
     }
    }else{
-    try(OutputStream out=new BufferedOutputStream(r.openOutputStream(target),262144)){
-     t.get(obj.getString("url"),headers(obj.optJSONObject("headers")),out,"Video");
-    }
-    if(obj.optBoolean("verify")){
-     try{Mux.check(r,target);}catch(Exception ex){throw new IOException("No playable audio found. Try another quality.");}
+    String dlUrl=obj.getString("url");
+    if(Transfer.isGoogleVideo(dlUrl)){
+     t.getFast(dlUrl,headers(obj.optJSONObject("headers")),video,"Video");
+     if(obj.optBoolean("verify")){
+      try{Mux.check(video);}catch(Exception ex){throw new IOException("No playable audio found. Try another quality.");}
+     }
+     copyToMedia(t,video,r,target);
+    }else{
+     try(OutputStream out=new BufferedOutputStream(r.openOutputStream(target),262144)){
+      t.get(dlUrl,headers(obj.optJSONObject("headers")),out,"Video");
+     }
+     if(obj.optBoolean("verify")){
+      try{Mux.check(r,target);}catch(Exception ex){throw new IOException("No playable audio found. Try another quality.");}
+     }
     }
    }
    if(t.cancelled)throw new InterruptedException();

@@ -110,13 +110,30 @@ public class Main extends Activity {
   TextView paste=label("Paste",14,mint);paste.setGravity(Gravity.CENTER);entry.addView(paste,dp(62),dp(50));
   paste.setOnClickListener(v->{if(url.length()>0){clear();url.setText("");return;}ClipboardManager c=getSystemService(ClipboardManager.class);ClipData d=c.getPrimaryClip();if(d!=null&&d.getItemCount()>0)fill(d.getItemAt(0).coerceToText(this));else toast("Copy a link first");});
   url.setOnEditorActionListener((t,a,e)->{if(a==EditorInfo.IME_ACTION_GO){if(resolver==null&&found.isEmpty())scan(0,false);return true;}return false;});
+  clipChip=label("",13,mint);clipChip.setVisibility(8);clipChip.setPadding(dp(14),dp(9),dp(14),dp(9));clipChip.setBackground(box(0xff133438));
+  LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.topMargin=dp(8);root.addView(clipChip,cp);
+  clipChip.setOnClickListener(v->{String link=clipOffer;clipOffer="";clipChip.setVisibility(8);if(!link.isEmpty())fill(link);});
   actions=row();actions.setPadding(0,dp(8),0,0);
   saveVideo=button(actions,"↓  Download video",true,v->requestSave(1));
   button(actions,"MP3",false,v->requestSave(2));
   ((LinearLayout.LayoutParams)actions.getChildAt(0).getLayoutParams()).weight=1.85f;
   looking=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);looking.setIndeterminate(true);looking.setVisibility(8);root.addView(looking,-1,dp(8));
   status=label("",13,dim);root.addView(status);
+  previewCard=new FrameLayout(this);previewCard.setVisibility(8);previewCard.setBackground(box(0xff0f172a));previewCard.setClipToOutline(true);
+  previewThumb=new ImageView(this);previewThumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+  previewCard.addView(previewThumb,new FrameLayout.LayoutParams(-1,-1));
+  View shade=new View(this);shade.setBackgroundColor(0x44000000);previewCard.addView(shade,new FrameLayout.LayoutParams(-1,-1));
+  TextView playBtn=label("▶",26,ink);playBtn.setGravity(Gravity.CENTER);playBtn.setPadding(dp(3),0,0,0);
+  GradientDrawable circle=new GradientDrawable();circle.setShape(GradientDrawable.OVAL);circle.setColor(0xcc090f1d);circle.setStroke(dp(2),mint);playBtn.setBackground(circle);
+  FrameLayout.LayoutParams pbp=new FrameLayout.LayoutParams(dp(60),dp(60),Gravity.CENTER);previewCard.addView(playBtn,pbp);
+  previewBadge=label("Tap to play",12,ink);previewBadge.setPadding(dp(10),dp(4),dp(10),dp(4));previewBadge.setBackground(box(0xcc090f1d));
+  FrameLayout.LayoutParams dbp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);dbp.setMargins(dp(10),dp(10),dp(10),dp(10));previewCard.addView(previewBadge,dbp);
+  int cardH=Math.max(dp(168),(getResources().getDisplayMetrics().widthPixels-dp(30))*9/16);
+  LinearLayout.LayoutParams pvp=new LinearLayout.LayoutParams(-1,Math.min(cardH,dp(230)));pvp.topMargin=dp(6);pvp.bottomMargin=dp(4);
+  root.addView(previewCard,pvp);
+  previewCard.setOnClickListener(v->watchPreview());
   details=label("",18,ink);details.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);details.setMaxLines(2);details.setEllipsize(android.text.TextUtils.TruncateAt.END);root.addView(details);
+  previewMeta=label("",13,dim);previewMeta.setVisibility(8);previewMeta.setPadding(dp(4),0,dp(4),dp(4));root.addView(previewMeta);
   choose=button(row(),"Video quality",false,v->pick());choose.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);choose.setPadding(dp(14),0,dp(12),0);
   find=button(row(),"Refresh link",false,v->scan());
   extra=row();button(extra,"Open in Chrome",false,v->open());button(extra,"Copy link",false,v->{getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("MP4",found.get(index)));toast("Link copied");});
@@ -256,10 +273,49 @@ public class Main extends Activity {
   saveVideo.setText("↓  Download video");url.removeCallbacks(autoLookup);waiting=0;find.setVisibility(8);
   if(resolver!=null){resolver.stop();resolver=null;}
   if(picker!=null)picker.dismiss();
+  previewId=null;lastElapsedMs=0;
+  previewCard.setVisibility(8);previewThumb.setImageDrawable(null);previewMeta.setVisibility(8);previewBadge.setText("Tap to play");
   shortcuts.setVisibility(0);blocked=0;counter();info.clear();extra.setVisibility(8);
   if(web!=null){WebView old=web;web=null;root.removeView(old);old.stopLoading();old.destroy();}
   found.clear();index=0;actions.setVisibility(0);choose.setVisibility(8);details.setVisibility(8);
   status.setText("Auto quality  •  Highest available video with audio");
+ }
+ TextView clipChip,previewBadge,previewMeta;FrameLayout previewCard;ImageView previewThumb;
+ String clipOffer="",lastOfferedClip="",previewId;
+ long lastElapsedMs;
+ void showPreview(String id){
+  if(id==null||id.isEmpty())return;
+  previewId=id;
+  previewBadge.setText("Tap to play");
+  previewThumb.setImageDrawable(null);
+  previewCard.setVisibility(0);
+  final String targetId=id;
+  new Thread(()->{
+   android.graphics.Bitmap bmp=null;
+   java.net.HttpURLConnection conn=null;
+   try{
+    conn=(java.net.HttpURLConnection)java.net.URI.create(FastYouTube.thumbUrl(targetId)).toURL().openConnection();
+    conn.setConnectTimeout(3500);conn.setReadTimeout(4500);
+    if(conn.getResponseCode()==200){
+     try(java.io.InputStream in=conn.getInputStream()){bmp=android.graphics.BitmapFactory.decodeStream(in);}
+    }
+   }catch(Exception ignored){}
+   finally{if(conn!=null)conn.disconnect();}
+   final android.graphics.Bitmap ready=bmp;
+   if(ready!=null)runOnUiThread(()->{
+    if(!isDestroyed()&&targetId.equals(previewId))previewThumb.setImageBitmap(ready);
+   });
+  }).start();
+ }
+ void watchPreview(){
+  String id=previewId;
+  if(id==null||id.isEmpty())return;
+  previewCard.setVisibility(8);
+  if(web!=null){WebView old=web;web=null;root.removeView(old);old.stopLoading();old.destroy();}
+  int savedWaiting=waiting;
+  browse(FastYouTube.embedUrl(id));
+  waiting=savedWaiting;
+  if(lastElapsedMs>0&&!found.isEmpty())showResult();
  }
  String name(int i){JSONObject result=info.get(found.get(i));if(result!=null)return result.optString("label")+"  ·  "+Links.host(found.get(i));Uri a=Uri.parse(found.get(i));String n=a.getLastPathSegment();return a.getHost()+"  /  "+(n==null?"video":n.replaceAll("[\\p{Cntrl}\\p{Cf}]",""));}
  void showResult(){
@@ -267,10 +323,18 @@ public class Main extends Activity {
   JSONObject obj=info.get(found.get(index));
   extra.setVisibility(split||obj!=null&&obj.optBoolean("hls")?8:0);details.setText(obj==null?name(index):obj.optString("title","Video"));
   details.setVisibility(0);actions.setVisibility(0);choose.setVisibility(0);
+  if(obj!=null){
+   String author=obj.optString("author","");
+   String dur=FastYouTube.formatDuration(obj.optLong("duration",0));
+   if(!dur.isEmpty())previewBadge.setText(dur+"  •  Play");
+   String meta=author.isEmpty()?dur:(dur.isEmpty()?author:author+"   •   "+dur);
+   if(!meta.isEmpty()){previewMeta.setText(meta);previewMeta.setVisibility(0);}
+  }
   choose.setText((index==0&&obj!=null?"Auto  •  Best available     ":"Quality     ")+quality(index)+(found.size()>1?"     ▾":""));
   find.setVisibility(0);
   choose.setEnabled(found.size()>1);
-  status.setText(specs(index)+(split?"   •   Audio included automatically":""));
+  String speed=lastElapsedMs>0?String.format(Locale.US,"   •   %.1fs",lastElapsedMs/1000.0):"";
+  status.setText(specs(index)+(split?"   •   Audio included automatically":"")+speed);
  }
  void add(String u){if(!Links.valid(u)||(blocking&&Links.ad(Links.host(u),Uri.parse(u).getPath()))||found.contains(u)||found.size()>=40)return;found.add(u);showResult();}
  void addHls(String u){
@@ -278,21 +342,57 @@ public class Main extends Activity {
   try{info.put(u,new JSONObject().put("url",u).put("label","HLS").put("title","Stream video").put("hls",true).put("verify",true));}catch(JSONException ignored){}
   found.add(u);showResult();
  }
+ void applyItems(JSONArray items){
+  if(items==null)return;
+  for(int j=0;j<items.length();j++){
+   JSONObject item=items.optJSONObject(j);if(item==null)continue;
+   String link=item.optString("url");if(!Links.valid(link))continue;
+   if((!blocking||!Links.ad(Links.host(link),Uri.parse(link).getPath()))&&!found.contains(link)&&found.size()<40){info.put(link,item);found.add(link);}
+  }
+ }
  void social(String input,String platform,boolean fresh){
-  Resolver task=new Resolver();resolver=task;checking=platform;lookupStart=android.os.SystemClock.elapsedRealtime();looking.setVisibility(0);
+  clipChip.setVisibility(8);
+  String ytId="YouTube".equals(platform)?FastYouTube.videoId(input):null;
+  if(ytId!=null)showPreview(ytId);
+  if(!fresh){
+   try{
+    JSONArray hit=Resolver.cached(input);
+    if(hit!=null&&hit.length()>0){
+     applyItems(hit);
+     if(!found.isEmpty()){
+      lastElapsedMs=0;
+      showResult();
+      int choice=waiting;waiting=0;
+      if(choice!=0)saveChoice(choice);
+      return;
+     }
+    }
+   }catch(JSONException ignored){}
+  }
+  Resolver task=new Resolver();resolver=task;checking=ytId!=null?"YouTube fast API":platform;lookupStart=android.os.SystemClock.elapsedRealtime();looking.setVisibility(0);
   pendingStatus();
   new Thread(()->{
    JSONArray results=null;
-   try{results=task.find(getApplicationContext(),input,fresh);}catch(Exception ignored){}
+   if(ytId!=null){
+    try{
+     JSONArray fast=new FastYouTube().resolve(input,()->task.stopped);
+     if(fast!=null&&fast.length()>0){
+      results=fast;
+      Resolver.remember(input,fast);
+     }
+    }catch(Exception ignored){}
+   }
+   if((results==null||results.length()==0)&&!task.stopped){
+    if(ytId!=null)runOnUiThread(()->{if(resolver==task&&!isDestroyed()){checking="YouTube full engine";pendingStatus();}});
+    try{results=task.find(getApplicationContext(),input,fresh);}catch(Exception ignored){}
+   }
    final JSONArray items=results;
+   final long elapsed=android.os.SystemClock.elapsedRealtime()-lookupStart;
    runOnUiThread(()->{
     if(resolver!=task||isDestroyed())return;
     resolver=null;
-    if(items!=null)for(int j=0;j<items.length();j++){
-     JSONObject item=items.optJSONObject(j);if(item==null)continue;
-     String link=item.optString("url");if(!Links.valid(link))continue;
-     if((!blocking||!Links.ad(Links.host(link),Uri.parse(link).getPath()))&&!found.contains(link)&&found.size()<40){info.put(link,item);found.add(link);}
-    }
+    lastElapsedMs=elapsed;
+    applyItems(items);
     int choice=waiting;waiting=0;
     if(!found.isEmpty()){
      showResult();
@@ -300,7 +400,7 @@ public class Main extends Activity {
     }else if("YouTube".equals(platform)){
      find.setVisibility(0);
      saveVideo.setText("↓  Retry video");
-     status.setText("YouTube returned no usable stream. Tap Retry video or MP3 to check again.");
+     status.setText("YouTube returned no usable stream. Tap Retry video or play preview above.");
     }else{
      waiting=choice;
      browse(input);
@@ -438,7 +538,24 @@ public class Main extends Activity {
    startForegroundService(new Intent(this,VideoJob.class).putExtra("item",item.toString()));
   }catch(Exception e){toast("Could not start download. Try again.");}
  }
+ void checkClipboard(){
+  try{
+   ClipboardManager c=getSystemService(ClipboardManager.class);
+   if(c==null||!c.hasPrimaryClip())return;
+   ClipData d=c.getPrimaryClip();
+   if(d==null||d.getItemCount()==0)return;
+   String link=Links.extractUrl(d.getItemAt(0).coerceToText(this));
+   String cur=Links.extractUrl(url.getText());
+   if(!Links.valid(link)||link.equals(cur)||link.equals(lastOfferedClip))return;
+   String plat=Links.platform(link);
+   if(plat.isEmpty()&&!Links.mp4(link))return;
+   lastOfferedClip=link;
+   clipOffer=link;
+   clipChip.setText("Copied "+(plat.isEmpty()?"video":plat)+" link  •  Tap to fetch & preview  ›");
+   clipChip.setVisibility(0);
+  }catch(Exception ignored){}
+ }
  protected void onPause(){if(web!=null)web.onPause();if(waiting!=0){waiting=0;if(web!=null)browserStatus();else pendingStatus();}super.onPause();}
- protected void onResume(){super.onResume();Resolver.warmAsync(this);if(web!=null)web.onResume();if(library.getVisibility()==0)library.load();}
+ protected void onResume(){super.onResume();Resolver.warmAsync(this);if(web!=null)web.onResume();if(library.getVisibility()==0)library.load();url.post(this::checkClipboard);}
  protected void onDestroy(){job.removeCallbacks(refresh);library.pool.shutdownNow();clear();super.onDestroy();}
 }

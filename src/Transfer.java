@@ -120,6 +120,151 @@ class Transfer {
     if(++retries>MAX_RETRIES)throw new Stop("Connection lost after 3 retries. Tap Refresh link.");
     if(c!=null){c.disconnect();c=null;}
     backoff(retries,label);
+    }finally{if(c!=null)c.disconnect();}
+  }
+ }
+
+ static boolean isGoogleVideo(String u){
+  return Links.is(Links.host(u),"googlevideo.com");
+ }
+
+ static String queryParam(String url,String name){
+  try{
+   String q=URI.create(url).getRawQuery();
+   if(q==null)return null;
+   String prefix=name+"=";
+   for(String part:q.split("&")){
+    if(part.startsWith(prefix))return part.substring(prefix.length());
+   }
+  }catch(Exception ignored){}
+  return null;
+ }
+
+ static String withRangeParam(String url,long start,long end){
+  int hash=url.indexOf('#');
+  String frag=hash>=0?url.substring(hash):"";
+  String base=hash>=0?url.substring(0,hash):url;
+  int q=base.indexOf('?');
+  String range="range="+start+"-"+end;
+  if(q<0)return base+"?"+range+frag;
+  String prefix=base.substring(0,q+1);
+  String query=base.substring(q+1);
+  StringBuilder out=new StringBuilder(prefix);
+  boolean replaced=false,first=true;
+  for(String part:query.split("&")){
+   if(part.isEmpty())continue;
+   if(!first)out.append('&');
+   first=false;
+   if(part.startsWith("range=")){out.append(range);replaced=true;}
+   else out.append(part);
+  }
+  if(!replaced){
+   if(!first)out.append('&');
+   out.append(range);
+  }
+  return out.append(frag).toString();
+ }
+
+ private static final long CHUNK_SIZE=4L*1024L*1024L;
+ private static final long MIN_PARALLEL_SIZE=2L*1024L*1024L;
+
+ void getFast(String url,Map<String,String> headers,File dest,String label)throws Exception{
+  if(!Links.valid(url))throw new IOException("Invalid HTTPS link");
+  if(!isGoogleVideo(url)){
+   try(OutputStream out=new BufferedOutputStream(new FileOutputStream(dest),131072)){
+    get(url,headers,out,label);
+   }
+   return;
+  }
+  long total=-1;
+  String clen=queryParam(url,"clen");
+  if(clen!=null){
+   try{total=Long.parseLong(clen);}catch(NumberFormatException ignored){}
+  }
+  if(total<=MIN_PARALLEL_SIZE){
+   try(OutputStream out=new BufferedOutputStream(new FileOutputStream(dest),131072)){
+    get(total>0?withRangeParam(url,0,total-1):url,headers,out,label);
+   }
+   return;
+  }
+  int slot=tracks==2&&label.equals("Audio")?1:0;
+  int workers=label.equals("Audio")?2:4;
+  final long size=total;
+  final java.util.concurrent.atomic.AtomicLong doneBytes=new java.util.concurrent.atomic.AtomicLong(0);
+  final int chunkCount=(int)((size+CHUNK_SIZE-1)/CHUNK_SIZE);
+  final java.util.concurrent.atomic.AtomicInteger nextChunk=new java.util.concurrent.atomic.AtomicInteger(0);
+  final AtomicReference<Exception> error=new AtomicReference<>();
+  progress(slot,0,size);
+  try(RandomAccessFile raf=new RandomAccessFile(dest,"rw")){
+   raf.setLength(size);
+   final java.nio.channels.FileChannel ch=raf.getChannel();
+   List<Thread> pool=new ArrayList<>(workers);
+   for(int w=0;w<workers;w++){
+    Thread th=new Thread(()->{
+     byte[] buf=new byte[131072];
+     while(error.get()==null&&!cancelled&&!failed){
+      int idx=nextChunk.getAndIncrement();
+      if(idx>=chunkCount)return;
+      long start=idx*CHUNK_SIZE;
+      long end=Math.min(size-1,start+CHUNK_SIZE-1);
+      try{
+       fetchChunk(url,headers,ch,start,end,slot,size,doneBytes,buf,label);
+      }catch(Exception e){
+       error.compareAndSet(null,e);
+       failed=true;
+       return;
+      }
+     }
+    },"LocalClip "+label+"-"+w);
+    th.start();
+    pool.add(th);
+   }
+   for(Thread th:pool)th.join();
+  }
+  if(error.get()!=null)throw error.get();
+  if(cancelled||failed)throw new InterruptedException();
+  progress(slot,size,size);
+ }
+
+ private void fetchChunk(String baseUrl,Map<String,String> headers,java.nio.channels.FileChannel ch,long start,long end,int slot,long total,java.util.concurrent.atomic.AtomicLong doneBytes,byte[] buf,String label)throws Exception{
+  long pos=start;
+  int retries=0;
+  for(;;){
+   waitForResume();
+   HttpURLConnection c=null;
+   try{
+    c=connect(withRangeParam(baseUrl,pos,end));
+    c.setConnectTimeout(10000);c.setReadTimeout(18000);
+    c.setRequestProperty("Accept-Encoding","identity");
+    for(Map.Entry<String,String> e:headers.entrySet())c.setRequestProperty(e.getKey(),e.getValue());
+    int code=c.getResponseCode();
+    if(code==408||code==500||code==502||code==503||code==504){
+     if(c.getHeaderField("Retry-After")!=null)throw new Stop("Server busy. Try again later.");
+     throw new IOException("Temporary server error");
+    }
+    if(code==429)throw new Stop("Too many requests. Please try again later.");
+    if(code==403||code==401||code==410)throw new Stop("Link expired or restricted. Tap Refresh link.");
+    if(code!=200&&code!=206)throw new Stop("Source returned "+code+". Try a fresh link.");
+    InputStream in=c.getInputStream();
+    while(pos<=end){
+     waitForResume();
+     int max=(int)Math.min(buf.length,end-pos+1);
+     int n=in.read(buf,0,max);
+     if(n<0){
+      if(pos<=end)throw new EOFException("Incomplete chunk");
+      break;
+     }
+     java.nio.ByteBuffer bb=java.nio.ByteBuffer.wrap(buf,0,n);
+     while(bb.hasRemaining())pos+=ch.write(bb,pos);
+     long combined=doneBytes.addAndGet(n);
+     progress(slot,combined,total);
+    }
+    return;
+   }catch(Stop|SSLException e){throw e;}
+   catch(IOException e){
+    if(++retries>MAX_RETRIES)throw new Stop("Connection lost after 3 retries. Tap Refresh link.");
+    if(c!=null){c.disconnect();c=null;}
+    backoff(retries,label);
    }finally{if(c!=null)c.disconnect();}
   }
  }

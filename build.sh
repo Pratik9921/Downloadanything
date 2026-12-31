@@ -30,7 +30,7 @@ python3 "$root/tools/bundle.py"
 python3 "$root/tools/native.py"
 java -jar "$cache/ecj.jar" -8 -proc:none -classpath "$sdk:jna.jar" -d classes "$root"/src/*.java
 java -jar "$cache/ecj.jar" -8 -proc:none -cp classes:jna.jar -d tests "$root"/tests/*.java
-for test in Test Checks FilterTest ResumeTest RetryTest SegmentTest; do
+for test in Test Checks FilterTest ResumeTest RetryTest SegmentTest FastYouTubeTest; do
  java -ea -cp tests:classes app.localclip.mp4.$test
 done
 d8 --min-api 29 --lib "$sdk" --output dex jna.jar classes/app/localclip/mp4/*.class

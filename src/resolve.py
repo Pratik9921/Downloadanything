@@ -119,8 +119,8 @@ def lookup(js, url, fast=True):
     elif fast and not youtube and ie_cls is not None:
         direct_ie=ie_cls
     if youtube and fast:
-        # Keep webpage, configs and all supported renditions even on the first pass.
-        opts.update(extractor_args={'youtube':{'skip':['translated_subs','dash'],'player_skip':['initial_data']}},check_formats=False,socket_timeout=5,extractor_retries=0,retries=0)
+        # Try JS-free InnerTube clients first for Snaptube-like speed; keep webpage/configs intact for full fallback.
+        opts.update(extractor_args={'youtube':{'player_client':['android_vr','ios','android'],'skip':['translated_subs','dash'],'player_skip':['initial_data']}},check_formats=False,socket_timeout=5,extractor_retries=0,retries=0)
     elif fast:
         opts.update(socket_timeout=7,extractor_retries=0,retries=0)
     for attempt in range(2):
