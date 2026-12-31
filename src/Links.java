@@ -1,0 +1,53 @@
+package app.localclip.mp4;
+import java.net.URI;
+import java.util.Locale;
+class Links {
+ static boolean valid(String u){
+  if(u==null || u.length()>16384) return false;
+  try{
+   URI a=URI.create(u);
+   return "https".equalsIgnoreCase(a.getScheme()) && a.getHost()!=null && a.getRawUserInfo()==null && a.getPort()<=65535;
+  }catch(Exception e){return false;}
+ }
+ static boolean mp4(String u){
+  return valid(u) && URI.create(u).getPath().toLowerCase(Locale.ROOT).endsWith(".mp4");
+ }
+ static String host(String u){return valid(u)?URI.create(u).getHost().toLowerCase(Locale.ROOT).replaceFirst("\\.$",""):"";}
+ static boolean is(String h,String d){return h.equals(d)||h.endsWith("."+d);}
+ static String platform(String u){
+  String h=host(u);
+  if(is(h,"youtube.com")||is(h,"youtu.be")||is(h,"youtube-nocookie.com"))return "YouTube";
+  if(is(h,"instagram.com")||is(h,"instagr.am"))return "Instagram";
+  if(is(h,"facebook.com")||is(h,"fb.watch")||is(h,"fb.com")||is(h,"fb.me"))return "Facebook";
+  if(is(h,"twitter.com")||is(h,"x.com")||is(h,"t.co"))return "X / Twitter";
+  if(is(h,"pinterest.com")||is(h,"pin.it")||is(h,"pinterest.in")||is(h,"pinterest.co.uk"))return "Pinterest";
+  if(is(h,"reddit.com")||is(h,"redd.it"))return "Reddit";
+  if(is(h,"vimeo.com"))return "Vimeo";
+  if(is(h,"dailymotion.com")||is(h,"dai.ly"))return "Dailymotion";
+  if(is(h,"linkedin.com")||is(h,"lnkd.in"))return "LinkedIn";
+  if(is(h,"snapchat.com"))return "Snapchat";
+  if(is(h,"tiktok.com"))return "TikTok";
+  if(is(h,"t.me")||is(h,"telegram.me"))return "Telegram";
+  if(is(h,"sharechat.com")||is(h,"sharechat.in"))return "ShareChat";
+  if(is(h,"mojapp.in")||is(h,"mojapp.com"))return "Moj";
+  if(is(h,"myjosh.in")||is(h,"share.myjosh.in")||is(h,"josh.in"))return "Josh";
+  if(is(h,"threads.net")||is(h,"threads.com"))return "Threads";
+  return "";
+ }
+ static final String[] ads=("doubleclick.net googlesyndication.com googleadservices.com adservice.google.com adsystem.com amazon-adsystem.com adnxs.com pubmatic.com adsrvr.org criteo.com criteo.net taboola.com outbrain.com adform.net openx.net rubiconproject.com popads.net popcash.net propellerads.com exoclick.com trafficjunky.net adsterra.com mgid.com smartadserver.com adnxs-simple.com adroll.com ads.twitter.com ads.youtube.com advertising.com ads.stickyadstv.com applovin.com unityads.unity3d.com adcolony.com media.net indexww.com quantserve.com demdex.net scorecardresearch.com moatads.com serving-sys.com").split(" ");
+ static volatile java.util.Set<String> domains=java.util.Collections.emptySet();
+ static void load(java.io.InputStream stream)throws java.io.IOException{
+  java.util.HashSet<String> filters=new java.util.HashSet<>(150000);
+  java.io.BufferedReader r=new java.io.BufferedReader(new java.io.InputStreamReader(stream,"UTF-8"));
+  String line;while((line=r.readLine())!=null)filters.add(line);
+  domains=filters;
+ }
+ static boolean ad(String h,String path){
+  if(h==null)return false;
+  h=h.toLowerCase(Locale.ROOT).replaceFirst("\\.$","");
+  for(String part=h;part.contains(".");part=part.substring(part.indexOf('.')+1))if(domains.contains(part))return true;
+  for(String d:ads)if(is(h,d))return true;
+  if(h.startsWith("ads.")||h.startsWith("adserver."))return true;
+  return path!=null&&(path.startsWith("/pagead/")||path.startsWith("/api/stats/ads")||path.startsWith("/ads/")||path.endsWith("/adsbygoogle.js"));
+ }
+}

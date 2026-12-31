@@ -1,0 +1,34 @@
+# LocalClip 4.0
+
+Android 10+ (API 29), ARM64. Native Java UI with a Python resolver, FFmpeg for separate tracks and LAME for MP3. Package ID `app.localclip.mp4`. This is a command-line Android project.
+
+## Build on Linux or Windows with WSL2
+
+Use x86-64 Linux, JDK 21, Python 3.11+, curl, zip, unzip and binutils. On Ubuntu 24.04 run the following from the project directory.
+
+```sh
+sudo apt-get install openjdk-21-jdk-headless python3 curl zip unzip binutils
+bash build.sh
+```
+
+The first run needs internet access. The script downloads the Android SDK platform and build tools, ECJ, Android native libraries, JNA and Python packages. Check the upstream licenses before use or distribution. The script checks SHA-256 digests against `tools/SHA256SUMS`. Allow about 2 GB free space. Later builds reuse `.cache`. Remove old temporary build directories under `build/` when no build is running.
+
+The script runs host tests and verifies the generated `dist/LocalClip.apk`. The optional `CheckEnc.java` desktop encoder test requires desktop JNA 5.17.0 and libmp3lame. The build compiles it but does not run it.
+
+## Signing
+
+Each checkout generates a local debug key in `.keys/` on first build. Reuse that directory for compatible local debug updates. The original APK signing key and password are private and excluded. A fresh debug build cannot replace an installation signed by the original key. Use a separate Android test device or emulator supporting ARM64. Never commit real signing credentials or deploy the debug key for production.
+
+## Code map
+
+- `src/Main.java` handles the UI, WebView and URL sharing.
+- `src/Links.java` and `assets/domains.txt` provide routing and in-app filters.
+- `src/Resolver.java` and `src/resolve.py` find public media and select formats.
+- `src/VideoJob.java` and `src/Transfer.java` download and merge streams.
+- `src/AudioJob.java` and `src/Encoder.java` convert audio.
+- `src/LocalMedia.java` copies media selected through Android's document picker.
+- `AndroidManifest.xml`, `res/`, `assets/`, `tools/` and `tests/` contain configuration, resources, build utilities and tests.
+
+Use media you have permission to save. Public links may fail or expire. The app does not handle DRM or private account access. Pause/resume is session-scoped and depends on server behavior. Merging can require about twice the output size in free storage. A successful build and desktop tests cannot establish device compatibility or support for every site. Test on Android before release.
+
+See `assets/Credits.txt` and the included notices. Third-party dependencies are fetched at build time. Review redistribution requirements before publishing builds.

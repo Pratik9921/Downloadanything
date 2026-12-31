@@ -1,0 +1,54 @@
+package app.localclip.mp4;
+import android.content.Context;
+import java.io.*;
+import java.util.*;
+import java.util.zip.*;
+import java.util.concurrent.TimeUnit;
+import org.json.*;
+class Resolver {
+ private volatile Process process;
+ volatile boolean stopped;
+ void stop(){stopped=true;Process p=process;if(p!=null)p.destroyForcibly();}
+ static synchronized File runtime(Context c)throws Exception{
+  return unpack(c,"runtime.zip","engine4");
+ }
+ static synchronized File unpack(Context c,String asset,String name)throws Exception{
+  File dir=new File(c.getNoBackupFilesDir(),name);
+  File done=new File(dir,"ready");
+  if(done.exists())return dir;
+  dir.mkdirs();
+  try(ZipInputStream in=new ZipInputStream(new BufferedInputStream(c.getAssets().open(asset)))){
+   ZipEntry entry;byte[] buf=new byte[32768];
+   while((entry=in.getNextEntry())!=null){
+    File file=new File(dir,entry.getName());
+    if(!file.getCanonicalPath().startsWith(dir.getCanonicalPath()+"/"))throw new IOException();
+    if(entry.isDirectory())continue;
+    file.getParentFile().mkdirs();
+    if(file.exists()&&!file.delete())throw new IOException();
+    try(FileOutputStream out=new FileOutputStream(file)){
+     int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
+    }
+    file.setReadOnly();
+   }
+  }
+  done.createNewFile();return dir;
+ }
+ JSONArray find(Context c,String url)throws Exception{
+  File dir=runtime(c);if(stopped)return new JSONArray();
+  String bin=c.getApplicationInfo().nativeLibraryDir;
+  ProcessBuilder b=new ProcessBuilder(bin+"/libpython.so","-B",dir+"/mods/resolve.py",bin+"/libqjs.so",url);
+  b.directory(dir);
+  Map<String,String> env=b.environment();
+  env.put("HOME",dir.toString());env.put("PYTHONHOME",dir+"/usr");env.put("PYTHONUTF8","1");
+  env.put("LD_LIBRARY_PATH",dir+"/usr/lib");env.put("SSL_CERT_FILE",dir+"/usr/etc/tls/cert.pem");env.put("TMPDIR",c.getCacheDir().toString());
+  File result=File.createTempFile("clips",".json",c.getCacheDir());
+  try{
+   b.redirectError(new File("/dev/null"));b.redirectOutput(result);
+   process=b.start();if(stopped||!process.waitFor(65,TimeUnit.SECONDS))return new JSONArray();
+   if(process.exitValue()!=0||result.length()>1000000)return new JSONArray();
+   byte[] data=new byte[(int)result.length()];
+   try(DataInputStream input=new DataInputStream(new FileInputStream(result))){input.readFully(data);}
+   return new JSONArray(new String(data,"UTF-8"));
+  }finally{if(process!=null)process.destroyForcibly();result.delete();}
+ }
+}

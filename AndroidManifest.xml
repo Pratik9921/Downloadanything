@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.localclip.mp4" android:versionCode="4" android:versionName="4.0">
+<uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
+<uses-permission android:name="android.permission.INTERNET"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING"/>
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+<application android:extractNativeLibs="true" android:label="LocalClip" android:icon="@drawable/icon" android:usesCleartextTraffic="false" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
+<service android:name=".AudioJob" android:exported="false" android:foregroundServiceType="dataSync|mediaProcessing"/>
+<service android:name=".VideoJob" android:exported="false" android:foregroundServiceType="dataSync"/>
+<activity android:name=".Main" android:exported="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden">
+<intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+<intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>
+</activity></application></manifest>
