@@ -31,10 +31,12 @@ public class Main extends Activity {
  static final String YT_AD_CSS="ytm-promoted-sparkles-web-renderer,ytm-promoted-video-renderer,"
   +"ytm-companion-ad-renderer,ytm-ad-slot-renderer,ytm-in-feed-ad-layout-renderer,"
   +"ytm-banner-promo-renderer,ytm-mealbar-promo-renderer,ytm-statement-banner-renderer,"
-  +"ad-slot-renderer,ins.adsbygoogle,iframe[src*=doubleclick],div[id^=div-gpt-ad],"
-  +".ad-banner,.adsbygoogle,.ad-container,[data-ad-slot],.advertisement,"
-  +"div.Adv,[data-adv-id],div[class*=\"AdvItem\"],div[class*=\"ad-card\"],"
-  +"div[class*=\"direct-ad\"],div[class*=\"Sponsored\"]{display:none!important}";
+  +"ad-slot-renderer,ins.adsbygoogle,iframe[src*=doubleclick],iframe[src*=googlesyndication],"
+  +"iframe[src*=exoclick],iframe[src*=propellerads],iframe[src*=adsterra],div[id^=div-gpt-ad],"
+  +".ad-banner,.adsbygoogle,.ad-container,.ad-wrapper,.ad-overlay,.video-ads,"
+  +"[data-ad-slot],[data-ad-unit],.advertisement,div.Adv,[data-adv-id],"
+  +"div[class*=\"AdvItem\"],div[class*=\"ad-card\"],div[class*=\"direct-ad\"],"
+  +"div[class*=\"Sponsored\"],div[class*=\"popunder\"]{display:none!important}";
 
  static final String SPA_HOOK_JS="(()=>{if(window.__lcHook)return;window.__lcHook=1;"
   +"let lastUrl='',lastMedia='';"
@@ -228,11 +230,12 @@ public class Main extends Activity {
 
  void updateFloatDot(){
   if(floatMenuBtn==null)return;
-  GradientDrawable bgPill=box(!found.isEmpty()?0xe6ff0033:0xcc1f1f1f,22);
-  bgPill.setStroke(dp(1),!found.isEmpty()?0xffffffff:0x66ffffff);
+  GradientDrawable bgPill=box(0xe6ff0033,22);
+  bgPill.setStroke(dp(1),!found.isEmpty()?0xffffffff:0xb3ffffff);
   floatMenuBtn.setBackground(bgPill);
-  floatMenuBtn.setText(!found.isEmpty()?"↓ ⋮":"⋮");
+  floatMenuBtn.setText("↓ ⋮");
  }
+ String activeMediaSrc="";
 
  public void onCreate(Bundle state){
   super.onCreate(state);
@@ -658,6 +661,11 @@ public class Main extends Activity {
       if(handled||target==null)return;
       handled=true;
       String next=target.startsWith("http://")?"https://"+target.substring(7):target;
+      Uri nu=Uri.parse(next);
+      if(blocking&&Filters.blocked(nu.getHost(),nu.getPath(),pageHost.get())){
+       blocked++;updateAdBadge();
+       temp.destroy();return;
+      }
       if(Links.valid(next)&&web!=null){lastLoadedUrl=next;web.loadUrl(next);}
       temp.destroy();
      }
@@ -676,6 +684,7 @@ public class Main extends Activity {
   w.setWebViewClient(new WebViewClient(){
    public void onPageStarted(WebView view,String link,Bitmap icon){
     pageHost.set(Links.host(link));
+    if(Links.valid(link)&&!link.equals(activePageUrl)){activeMediaSrc="";}
     view.evaluateJavascript(SPA_HOOK_JS,null);
     onBrowserUrl(link);
    }
@@ -687,19 +696,18 @@ public class Main extends Activity {
     pageHost.set(Links.host(link));
     view.evaluateJavascript(SPA_HOOK_JS,null);
     if(blocking){
-     injectCss(view,YT_AD_CSS);
-     if(!Filters.css.isEmpty())injectCss(view,Filters.css);
+     injectCss(view,YT_AD_CSS,"__lc_yt_css");
+     if(!Filters.css.isEmpty())injectCss(view,Filters.css,"__lc_el_css");
      String site=Filters.siteCss(Links.host(link));
-     if(!site.isEmpty())injectCss(view,site);
+     if(!site.isEmpty())injectCss(view,site,"__lc_site_css");
     }
     onBrowserUrl(link);
-    if(!isYouTubeUrl(link))inspectPage(view);
    }
    public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest r){
     Uri u=r.getUrl();
     String raw=u==null?"":u.toString();
     boolean userMain=r.isForMainFrame()&&r.hasGesture();
-    if(!userMain&&blocking&&Links.ad(u==null?null:u.getHost(),u==null?null:u.getPath())){
+    if(blocking&&(!userMain||Links.ad(u==null?null:u.getHost(),u==null?null:u.getPath()))&&Filters.blocked(u==null?null:u.getHost(),u==null?null:u.getPath(),pageHost.get())){
      blocked++;updateAdBadge();return true;
     }
     if(raw.startsWith("http://")&&r.isForMainFrame()){
@@ -718,21 +726,20 @@ public class Main extends Activity {
      runOnUiThread(()->{blocked++;updateAdBadge();});
      return new WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0]));
     }
-    String link=u==null?"":u.toString();
-    if("GET".equals(r.getMethod())&&!isYouTubeUrl(link)){
-     if(Links.mp4(link))runOnUiThread(()->addDetected(link,false));
-     else if(Links.hls(link))runOnUiThread(()->addDetected(link,true));
-    }
     return null;
    }
   });
   w.setDownloadListener((link,agent,disposition,mime,size)->{
-   if(Links.mp4(link)||"video/mp4".equalsIgnoreCase(mime))addDetected(link,false);
+   if(Links.mp4(link)||"video/mp4".equalsIgnoreCase(mime)){
+    activeMediaSrc=link;
+    updateFloatDot();
+    if(floatMenuBtn!=null)floatMenuBtn.setVisibility(View.VISIBLE);
+   }
   });
  }
 
- void injectCss(WebView view,String css){
-  view.evaluateJavascript("(()=>{let s=document.createElement('style');s.textContent="+JSONObject.quote(css)+";document.documentElement.appendChild(s);})()",null);
+ void injectCss(WebView view,String css,String id){
+  view.evaluateJavascript("(()=>{if(document.getElementById("+JSONObject.quote(id)+"))return;let s=document.createElement('style');s.id="+JSONObject.quote(id)+";s.textContent="+JSONObject.quote(css)+";(document.head||document.documentElement).appendChild(s);})()",null);
  }
 
  boolean isYouTubeUrl(String u){return "YouTube".equals(Links.platform(u));}
@@ -807,33 +814,21 @@ public class Main extends Activity {
   String candidate=target!=null&&Links.valid(target)?target:activePageUrl;
   if(!Links.valid(candidate))return;
   boolean ytVideo=isYouTubeVideoUrl(candidate);
-  String normalized=ytVideo?Links.videoLink(candidate):Links.videoLink(candidate);
-  boolean changed=!normalized.equals(activeVideoUrl);
+  boolean directStream=Links.mp4(candidate)||Links.hls(candidate);
+  String lockedVideo=ytVideo?Links.videoLink(candidate):(directStream?activePageUrl:Links.videoLink(candidate));
+  if(!Links.valid(lockedVideo))lockedVideo=Links.videoLink(candidate);
+  boolean changed=!lockedVideo.equals(activeVideoUrl)||(directStream&&!candidate.equals(activeMediaSrc));
   if(changed){
    cancelFetch();
    resetFound();
+   hideDock();
    waiting=0;
-   activeVideoUrl=normalized;
+   activeVideoUrl=lockedVideo;
+   activeMediaSrc=directStream?candidate:"";
    manualBarOverride=false;
   }
   if(playing){
    setTheaterMode(true);
-   if(floatMenuBtn!=null)floatMenuBtn.setVisibility(View.VISIBLE);
-  }
-  if(Links.mp4(normalized)){
-   addDetected(normalized,false);
-   updateFloatDot();
-   return;
-  }
-  if(Links.hls(normalized)){
-   addDetected(normalized,true);
-   updateFloatDot();
-   return;
-  }
-  if(ytVideo){
-   if(changed||found.isEmpty())beginFetch(normalized,"YouTube",false);
-  }else{
-   // On non-YouTube pages, keep browsing fast and generate download link on tap from the three-dot menu!
    updateFloatDot();
    if(floatMenuBtn!=null)floatMenuBtn.setVisibility(View.VISIBLE);
   }
@@ -847,9 +842,16 @@ public class Main extends Activity {
    if(id!=null){
     String canonical=Links.videoLink(raw);
     if(!canonical.equals(activeVideoUrl)){
+     cancelFetch();
+     resetFound();
+     hideDock();
+     waiting=0;
+     activeVideoUrl=canonical;
+     activeMediaSrc="";
      manualBarOverride=false;
      setTheaterMode(true);
-     beginFetch(canonical,"YouTube",false);
+     updateFloatDot();
+     if(floatMenuBtn!=null)floatMenuBtn.setVisibility(View.VISIBLE);
     }
    }else{
     // User returned to YouTube home / search / feed — show bars & hide dock cleanly.
@@ -857,6 +859,7 @@ public class Main extends Activity {
      cancelFetch();
      resetFound();
      activeVideoUrl="";
+     activeMediaSrc="";
      hideDock();
      manualBarOverride=false;
      setTheaterMode(false);
@@ -994,6 +997,8 @@ public class Main extends Activity {
   lookupStart=SystemClock.elapsedRealtime();
   looking.setVisibility(View.VISIBLE);
 
+  final String mediaSnap=activeMediaSrc;
+  final String pageSnap=activePageUrl;
   new Thread(()->{
    JSONArray results=null;
    if(ytId!=null){
@@ -1007,6 +1012,24 @@ public class Main extends Activity {
      if(resolver==task&&!isDestroyed())dockStatus.setText("Switching to full engine…");
     });
     try{results=task.find(getApplicationContext(),input,fresh);}catch(Exception ignored){}
+   }
+   if((results==null||results.length()==0)&&!task.stopped&&ytId==null&&Links.valid(mediaSnap)){
+    try{
+     boolean isHls=Links.hls(mediaSnap);
+     JSONObject hdr=new JSONObject();
+     if(Links.valid(pageSnap)){
+      hdr.put("Referer",pageSnap);
+      String h=Links.host(pageSnap);
+      if(!h.isEmpty())hdr.put("Origin","https://"+h);
+     }
+     JSONObject entry=new JSONObject()
+      .put("url",mediaSnap)
+      .put("label",isHls?"HLS":"MP4")
+      .put("title",Links.host(pageSnap).isEmpty()?"Playing video":Links.host(pageSnap)+" video")
+      .put("headers",hdr);
+     if(isHls)entry.put("hls",true).put("verify",true);
+     results=new JSONArray().put(entry);
+    }catch(JSONException ignored){}
    }
    final JSONArray items=results;
    final long elapsed=SystemClock.elapsedRealtime()-lookupStart;

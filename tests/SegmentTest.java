@@ -33,6 +33,20 @@ class SegmentTest {
   ByteArrayOutputStream multiOut=new ByteArrayOutputStream();
   Segments.fetch(multiTest,base,new HashMap<>(),multiOut);
   assert multiOut.toString("UTF-8").equals("01234"):multiOut.toString("UTF-8");
-  System.out.println("Generic routing, playlist assembly and unsupported stream checks passed");
+  String master="#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\nhigh.m3u8";
+  assert Segments.pickVariant(base,master).equals("https://media.example.org/clips/high.m3u8");
+  String disc="#EXTM3U\n#EXTINF:2,\na.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:2,\nb.ts\n#EXT-X-ENDLIST";
+  assert Segments.parts(base,disc).equals(Arrays.asList("https://media.example.org/clips/a.ts","https://media.example.org/clips/b.ts"));
+  Transfer masterTest=new Transfer(){
+   void get(String u,Map<String,String> headers,OutputStream dest,String label)throws Exception{
+    if(u.equals(base))dest.write(master.getBytes("UTF-8"));
+    else if(u.endsWith("high.m3u8"))dest.write(disc.getBytes("UTF-8"));
+    else dest.write((u.endsWith("a.ts")?"A":"B").getBytes("UTF-8"));
+   }
+  };
+  ByteArrayOutputStream masterOut=new ByteArrayOutputStream();
+  Segments.fetch(masterTest,base,new HashMap<>(),masterOut);
+  assert masterOut.toString("UTF-8").equals("AB"):masterOut.toString("UTF-8");
+  System.out.println("Generic routing, master/discontinuity HLS and unsupported stream checks passed");
  }
 }
