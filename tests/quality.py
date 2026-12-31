@@ -20,3 +20,10 @@ assert items[1]['url']==direct['url'] and 'audio' not in items[1]
 assert items[0]['audio']==audio['url']
 assert 'sound' not in list(clips(dict(formats=[direct])))[0]
 print('Best available resolution, independent audio and combined MP4 fallback passed')
+playlist = dict(direct, url='https://example.org/1080/index.m3u8', protocol='m3u8_native')
+assert list(clips(dict(formats=[playlist])))[0]['hls']
+assert not list(clips(dict(formats=[dict(playlist,has_drm=True)])))
+assert not list(clips(dict(formats=[dict(playlist,acodec='none')])))
+assert list(clips(dict(formats=[playlist,direct])))[0]['url']==direct['url']
+assert list(clips(dict(formats=[playlist],age_limit=18)))[0]['hls']
+print('Playlist ranking and metadata checks passed')

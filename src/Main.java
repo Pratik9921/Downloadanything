@@ -46,7 +46,7 @@ public class Main extends Activity {
  String specs(int n){
   JSONObject x=info.get(found.get(n));if(x==null)return name(n);
   int w=x.optInt("width"),h=x.optInt("height");long bytes=x.optLong("size");
-  return (w>0&&h>0?w+" × "+h+"   •   ":"")+"MP4"+(bytes>0?"   •   ~"+android.text.format.Formatter.formatShortFileSize(this,bytes):"");
+  return (w>0&&h>0?w+" × "+h+"   •   ":"")+(x.optBoolean("hls")?"HLS → MP4":"MP4")+(bytes>0?"   •   ~"+android.text.format.Formatter.formatShortFileSize(this,bytes):"");
  }
  Dialog picker;
  void pick(){
@@ -117,14 +117,14 @@ public class Main extends Activity {
   button(toolsRow,"File → MP3",false,v->{try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*"),42);}catch(Exception e){toast("No file picker available");}});
   button(toolsRow,"WhatsApp",false,v->LocalMedia.menu(this));
   TextView supported=label("Supported sites   ›",14,mint);supported.setMinHeight(dp(44));supported.setGravity(Gravity.CENTER_VERTICAL);shortcuts.addView(supported);
-  supported.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Supported links").setMessage("Public videos from YouTube, Instagram, Facebook, X, Pinterest, Reddit, Vimeo, Dailymotion, LinkedIn, Snapchat Spotlight, TikTok and Telegram. Other public pages may work through the in-app browser. Private and protected streams are unavailable.").setPositiveButton("Done",null).show());
+  supported.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Supported links").setMessage("Public videos from YouTube, Instagram, Facebook, X, Pinterest, Reddit, Vimeo, Dailymotion, LinkedIn, Snapchat Spotlight, TikTok and Telegram. Other public HTTPS links use site-specific or generic extraction first, then the in-app browser. Standard unencrypted HLS videos are supported. Private and protected streams are unavailable.").setPositiveButton("Done",null).show());
   footer=row();count=label("",12,dim);footer.addView(count);
   LinearLayout nav=new LinearLayout(this);outer.addView(nav,-1,-2);
   homeTab=button(nav,"Home",false,v->tab(false));filesTab=button(nav,"Downloads",false,v->tab(true));
   tab(false);job.post(refresh);
   toggle.setOnCheckedChangeListener((b,on)->{blocking=on;getPreferences(0).edit().putBoolean("block",on).apply();if(web!=null)scan();else counter();});
   clear();
-  url.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int b,int c){} public void onTextChanged(CharSequence t,int a,int b,int c){paste.setText(t.length()>0?"Clear":"Paste");clear();String input=t.toString().trim();if(c>1&&Links.valid(input)&&(Links.mp4(input)||!Links.platform(input).isEmpty()))url.postDelayed(autoLookup,350);} public void afterTextChanged(android.text.Editable t){}});
+  url.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int b,int c){} public void onTextChanged(CharSequence t,int a,int b,int c){paste.setText(t.length()>0?"Clear":"Paste");clear();String input=t.toString().trim();if(c>1&&Links.valid(input)&&(Links.mp4(input)||!Links.platform(input).isEmpty()||Links.publicPage(input)))url.postDelayed(autoLookup,350);} public void afterTextChanged(android.text.Editable t){}});
   new Thread(()->{try{Resolver.runtime(getApplicationContext());}catch(Exception ignored){}}).start();
   if(Intent.ACTION_SEND.equals(getIntent().getAction()))fill(getIntent().getCharSequenceExtra(Intent.EXTRA_TEXT));
  }
@@ -163,14 +163,14 @@ public class Main extends Activity {
   }
   if(request==42&&result==RESULT_OK&&i!=null&&i.getData()!=null)audio(i.getData(),"{}");
  }
- void audio(Uri u,String h){audio(u,h,false);}
- void audio(Uri u,String h,boolean dedicated){
+ void audio(Uri u,String h){audio(u,h,false,false);}
+ void audio(Uri u,String h,boolean dedicated,boolean hls){
   if(AudioJob.busy){toast("One conversion is already running.");return;}
   if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0&&!getPreferences(0).getBoolean("asked",false)){
    getPreferences(0).edit().putBoolean("asked",true).apply();
    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},9);
   }
-  try{startForegroundService(new Intent(this,AudioJob.class).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra("headers",h).putExtra("dedicated",dedicated));}
+  try{startForegroundService(new Intent(this,AudioJob.class).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra("headers",h).putExtra("dedicated",dedicated||hls).putExtra("hls",hls));}
   catch(Exception e){toast("Unable to start conversion. Keep LocalClip open and retry.");}
  }
  void fill(CharSequence s){if(s==null)return;clear();String a=s.toString().trim();int pos=a.indexOf("https://");if(pos>=0)a=a.substring(pos).split("\\s+")[0];url.setText(a);url.setSelection(a.length());}
@@ -200,7 +200,7 @@ public class Main extends Activity {
   boolean dedicated=obj!=null&&Links.valid(obj.optString("sound"));
   JSONObject h=obj==null?null:obj.optJSONObject(dedicated?"soundHeaders":"headers");
   if(dedicated)link=obj.optString("sound");
-  audio(Uri.parse(link),h==null?"{}":h.toString(),dedicated);
+  audio(Uri.parse(link),h==null?"{}":h.toString(),dedicated,!dedicated&&obj!=null&&obj.optBoolean("hls"));
  }
  void clear(){
   url.removeCallbacks(autoLookup);waiting=0;find.setVisibility(8);
@@ -215,7 +215,7 @@ public class Main extends Activity {
  void showResult(){
   boolean split=info.containsKey(found.get(index))&&info.get(found.get(index)).has("audio");
   JSONObject obj=info.get(found.get(index));
-  extra.setVisibility(split?8:0);details.setText(obj==null?name(index):obj.optString("title","Video"));
+  extra.setVisibility(split||obj!=null&&obj.optBoolean("hls")?8:0);details.setText(obj==null?name(index):obj.optString("title","Video"));
   details.setVisibility(0);actions.setVisibility(0);choose.setVisibility(0);
   choose.setText((index==0&&obj!=null?"Auto  •  Best available     ":"Quality     ")+quality(index)+(found.size()>1?"     ▾":""));
   find.setVisibility(0);
@@ -254,9 +254,16 @@ public class Main extends Activity {
   if(!input.contains("://"))input="https://"+input;
   if(!Links.valid(input)){status.setText("Enter a valid public https:// link.");return;}
   getSystemService(InputMethodManager.class).hideSoftInputFromWindow(url.getWindowToken(),0);url.clearFocus();
+  if(blocking&&Links.ad(Links.host(input),Uri.parse(input).getPath())){status.setText("Blocked by Ad Block. Check the link.");return;}
   shortcuts.setVisibility(8);
   if(Links.mp4(input)){add(input);if(choice!=0&&!found.isEmpty())saveChoice(choice);return;}
-  String platform=Links.platform(input);if(!platform.isEmpty()){waiting=choice;social(Links.videoLink(input),platform,fresh);return;}browse(input);
+  String platform=Links.platform(input);
+  if(!platform.isEmpty()||Links.publicPage(input)){
+   waiting=choice;
+   social(Links.videoLink(input),platform.isEmpty()?"Website":platform,fresh);
+   return;
+  }
+  browse(input);
  }
  void browse(String input){
   find.setVisibility(0);
@@ -292,7 +299,7 @@ public class Main extends Activity {
     try{JSONArray a=new JSONArray(value);for(int i=0;i<a.length();i++){JSONArray item=a.getJSONArray(i);String link=item.getString(0);if(Links.mp4(link)||item.optString(1).equalsIgnoreCase("video/mp4"))add(link);}}catch(Exception ignored){}
    });w.postDelayed(this,1800);
   }},800);
-  w.postDelayed(()->{if(web==w&&found.isEmpty()&&w.getProgress()==100)status.setText("Instagram".equals(Links.platform(input))?"No video detected. Check whether this is a photo, a restricted post or a Reel. Try Play or Refresh link.":"No direct MP4 yet. Try Play. Protected and segmented streams are unsupported.");},14000);
+  w.postDelayed(()->{if(web==w&&found.isEmpty()&&w.getProgress()==100)status.setText("Instagram".equals(Links.platform(input))?"No video detected. Check whether this is a photo, a restricted post or a Reel. Try Play or Refresh link.":"No direct MP4 yet. Try Play. Protected streams are unsupported.");},14000);
  }
  void open(){
   Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(found.get(index))).setPackage("com.android.chrome");

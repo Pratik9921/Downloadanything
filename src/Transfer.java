@@ -54,12 +54,13 @@ class Transfer {
  }
  void get(String url,Map<String,String> headers,OutputStream out,String label)throws Exception{
   if(!Links.valid(url))throw new IOException("Invalid HTTPS link");
+  boolean part=label.equals("Segment");
   int slot=tracks==2&&label.equals("Audio")?1:0, retries=0;
   long done=0,total=-1;
   String tag=null;
   byte[] data=new byte[131072];
-  if(tracks==1)message="Connecting…";
-  progress(slot,0,-1);
+  if(!part&&tracks==1)message="Connecting…";
+  if(!part)progress(slot,0,-1);
   for(;;){
    waitForResume();
    HttpURLConnection c=null;
@@ -79,7 +80,7 @@ class Transfer {
     if(code==403||code==401||code==410)throw new Stop("Link expired or restricted. Tap Refresh link.");
     if(code!=200&&code!=206)throw new Stop("Source returned "+code+". Try a fresh link.");
     String type=c.getContentType();
-    if(type!=null&&type.toLowerCase(Locale.ROOT).matches("(text/.*|application/json.*)"))throw new Stop("No video here. Tap Refresh link.");
+    if(!label.equals("Playlist")&&type!=null&&type.toLowerCase(Locale.ROOT).matches("(text/.*|application/json.*)"))throw new Stop("No video here. Tap Refresh link.");
     if(done>0&&code!=206)throw new Stop("Server refused resume. Start again.");
     String current=c.getHeaderField("ETag");
     if(current==null||current.startsWith("W/"))current=c.getHeaderField("Last-Modified");
@@ -110,7 +111,7 @@ class Transfer {
      }
      if(end>=0&&done+n>end)throw new Stop("Unexpected media size");
      local=true;out.write(data,0,n);local=false;
-     done+=n;progress(slot,done,total);
+     done+=n;if(!part)progress(slot,done,total);
      if(done==total){local=true;out.flush();return;}
     }
    }catch(Stop|SSLException e){throw e;}

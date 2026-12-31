@@ -42,8 +42,13 @@ public class VideoJob extends Service {
   File video=new File(folder,"video.part"),audio=new File(folder,"audio.part");
   try{
    JSONObject obj=new JSONObject(i.getStringExtra("item"));
-   boolean split=obj.has("audio");
-   if(split){
+   boolean split=obj.has("audio"),hls=obj.optBoolean("hls");
+   if(hls){
+    try(OutputStream out=new BufferedOutputStream(new FileOutputStream(video),262144)){
+     Segments.fetch(t,obj.getString("url"),headers(obj.optJSONObject("headers")),out);
+    }
+    t.waitForResume();merging=true;t.paused=false;t.percent=-1;t.message="Preparing MP4…";
+   }else if(split){
     t.parallel(
      ()->{try(OutputStream out=new FileOutputStream(video)){t.get(obj.getString("url"),headers(obj.optJSONObject("headers")),out,"Video");}},
      ()->{try(OutputStream out=new FileOutputStream(audio)){t.get(obj.getString("audio"),headers(obj.optJSONObject("audioHeaders")),out,"Audio");}}
@@ -56,19 +61,20 @@ public class VideoJob extends Service {
    ContentValues v=new ContentValues();v.put("_display_name",file);v.put("mime_type","video/mp4");v.put("relative_path","Download/LocalClip");v.put("is_pending",1);
    target=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
    if(target==null)throw new IOException();
-   if(split){
+   if(split||hls){
+    File sound=hls?video:audio;
     ContentResolver r=getContentResolver();
     long needed=video.length()+audio.length();
     if(getFilesDir().getUsableSpace()<needed+1048576L)throw new IOException("Storage full");
     try{
      if(obj.optBoolean("convert"))throw new IOException("Audio conversion required");
-     Mux.write(r,target,video,audio,t);
+     Mux.write(r,target,video,sound,t);
      Mux.check(r,target);
     }catch(Exception first){
      if(t.cancelled)throw new InterruptedException();
      t.percent=-1;t.message="Preparing audio…";
      try(OutputStream out=new BufferedOutputStream(r.openOutputStream(target,"wt"),262144)){
-      merge(t,video,audio,true,out);
+      merge(t,video,sound,true,out);
      }
      Mux.check(r,target);
     }
@@ -107,5 +113,5 @@ public class VideoJob extends Service {
    if(p.waitFor()!=0||bytes<512)throw new IOException();
   }finally{p.destroyForcibly();}
  }
- String vtype(File f)throws Exception{try(InputStream in=new FileInputStream(f)){int first=in.read();return first==0x1a?"matroska":first==0xff?"aac":"mov";}}
+ String vtype(File f)throws Exception{try(InputStream in=new FileInputStream(f)){int first=in.read();return first==0x47?"mpegts":first==0x1a?"matroska":first==0xff?"aac":"mov";}}
 }

@@ -1,4 +1,4 @@
-# LocalClip 5.1
+# LocalClip 5.2
 
 Android 10+ (API 29), ARM64. Native Java UI with a Python resolver, FFmpeg for separate tracks and LAME for MP3. Package ID `app.localclip.mp4`. This is a command-line Android project.
 
@@ -50,3 +50,9 @@ Paste or share a supported public video link to begin lookup. Choose Download vi
 Auto selects the highest pixel count among supported video formats with sound for that clip. The source platform may have compressed the upload. Lower resolutions remain optional. MP3 uses the separate audio source when available, buffers it in private cache and removes the temporary file after conversion. Otherwise the system media reader opens the original source.
 
 Equivalent YouTube watch, share and Shorts URLs reuse the same lookup. Six successful lookups can be kept in memory for two minutes. Refresh link skips this memory cache. Some sites still require manual playback in the browser.
+
+## Version 5.2
+
+Public HTTPS pages on additional domains now use the bundled yt-dlp site extractors or the generic extractor before WebView fallback. Pasting or sharing a link initiates lookup and may load the page. Only use trusted URLs and authorized media. Direct MP4 and separate audio/video remain supported. The lookup uses format preference `bv*+ba/b` and the Android app manages downloads and MP4 output.
+
+Finite unencrypted HLS media playlists containing combined audio and video can be saved through a temporary file. Separate HLS renditions, byte-range playlists, discontinuities, live broadcasts, DRM and access-controlled pages are unsupported. Some pages still require tapping Play in the in-app browser. The app does not provide private browsing. Saved files can be visible in Downloads and other media apps.

@@ -34,7 +34,7 @@ class Resolver {
   done.createNewFile();return dir;
  }
  static synchronized File installScript(Context c,File dir)throws IOException{
-  File script=new File(dir,"mods/lookup51.py");
+  File script=new File(dir,"mods/lookup52.py");
   if(script.isFile())return script;
   File tmp=File.createTempFile("resolve",".tmp",script.getParentFile());
   try{

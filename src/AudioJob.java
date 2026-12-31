@@ -38,7 +38,8 @@ public class AudioJob extends Service {
      fetching=transfer;
      try(OutputStream audio=new BufferedOutputStream(new FileOutputStream(tmp),131072)){
       if(cancel)throw new InterruptedException();
-      transfer.get(i.getDataString(),VideoJob.headers(new JSONObject(i.getStringExtra("headers"))),audio,"Audio");
+      if(i.getBooleanExtra("hls",false))Segments.fetch(transfer,i.getDataString(),VideoJob.headers(new JSONObject(i.getStringExtra("headers"))),audio);
+      else transfer.get(i.getDataString(),VideoJob.headers(new JSONObject(i.getStringExtra("headers"))),audio,"Audio");
      }finally{fetching=null;}
      if(cancel)throw new InterruptedException();
      status="Converting MP3…";

@@ -14,6 +14,10 @@ class Links {
  }
  static String host(String u){return valid(u)?URI.create(u).getHost().toLowerCase(Locale.ROOT).replaceFirst("\\.$",""):"";}
  static boolean is(String h,String d){return h.equals(d)||h.endsWith("."+d);}
+ static boolean publicPage(String u){
+  String h=host(u);
+  return h.contains(".")&&!h.matches("[0-9.]+")&&!is(h,"localhost")&&!is(h,"local")&&!is(h,"internal")&&!is(h,"lan");
+ }
  static String videoLink(String u){
   if(!"YouTube".equals(platform(u)))return cleanReel(u);
   URI uri=URI.create(u);
