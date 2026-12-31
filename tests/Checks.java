@@ -8,8 +8,12 @@ class Checks {
  assert !Links.ad("notdoubleclick.net","/public/test.mp4");
  assert !Links.ad("i.instagram.com","/video");
  String canonical="https://www.youtube.com/watch?v=Abc-123_789";
- for(String url:new String[]{"https://youtu.be/Abc-123_789?si=xyz","https://youtube.com/shorts/Abc-123_789?si=x",canonical+"&list=OTHER",canonical})assert Links.videoLink(url).equals(canonical);
+ for(String url:new String[]{"https://youtu.be/Abc-123_789?si=xyz","https://youtu.be/Abc-123_789/","https://youtube.com/shorts/Abc-123_789?si=x",canonical+"&list=OTHER",canonical})assert Links.videoLink(url).equals(canonical):url;
  assert Links.videoLink("https://cdn.example.com/v.mp4?token=abc").equals("https://cdn.example.com/v.mp4?token=abc");
+ assert Links.videoLink("https://www.instagram.com/reel/XYZ123?igsh=abc").equals("https://www.instagram.com/reel/XYZ123/");
+ assert Links.videoLink("https://x.com/user/status/123?utm_source=share&s=20").equals("https://x.com/user/status/123?s=20");
+ assert Links.extractUrl("Check this https://youtu.be/Abc-123_789).").equals("https://youtu.be/Abc-123_789");
+ assert Links.hls("https://cdn.example.com/stream/master.m3u8?a=1");
  System.out.println("YouTube canonical links verified");
  System.out.println("16 platform and ad rules passed");
  }}

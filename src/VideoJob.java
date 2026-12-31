@@ -39,10 +39,10 @@ public class VideoJob extends Service {
  void runJob(Transfer t,Intent i){
   Uri target=null;String msg="Download failed. Check storage or try a fresh link.";
   File folder=new File(getNoBackupFilesDir(),"tracks");folder.mkdirs();
-  File video=new File(folder,"video.part"),audio=new File(folder,"audio.part");
+  File video=new File(folder,"video.part"),audio=new File(folder,"audio.part"),merged=new File(folder,"merged.mp4");
   try{
    JSONObject obj=new JSONObject(i.getStringExtra("item"));
-   boolean split=obj.has("audio"),hls=obj.optBoolean("hls");
+   boolean split=obj.has("audio"),hls=obj.optBoolean("hls"),convert=obj.optBoolean("convert");
    if(hls){
     try(OutputStream out=new BufferedOutputStream(new FileOutputStream(video),262144)){
      Segments.fetch(t,obj.getString("url"),headers(obj.optJSONObject("headers")),out);
@@ -50,10 +50,15 @@ public class VideoJob extends Service {
     t.waitForResume();merging=true;t.paused=false;t.percent=-1;t.message="Preparing MP4…";
    }else if(split){
     t.parallel(
-     ()->{try(OutputStream out=new FileOutputStream(video)){t.get(obj.getString("url"),headers(obj.optJSONObject("headers")),out,"Video");}},
-     ()->{try(OutputStream out=new FileOutputStream(audio)){t.get(obj.getString("audio"),headers(obj.optJSONObject("audioHeaders")),out,"Audio");}}
+     ()->{try(OutputStream out=new BufferedOutputStream(new FileOutputStream(video),131072)){t.get(obj.getString("url"),headers(obj.optJSONObject("headers")),out,"Video");}},
+     ()->{try(OutputStream out=new BufferedOutputStream(new FileOutputStream(audio),131072)){t.get(obj.getString("audio"),headers(obj.optJSONObject("audioHeaders")),out,"Audio");}}
     );
     t.waitForResume();merging=true;t.paused=false;t.percent=-1;t.message="Finishing video…";
+   }else if(convert){
+    try(OutputStream out=new BufferedOutputStream(new FileOutputStream(video),262144)){
+     t.get(obj.getString("url"),headers(obj.optJSONObject("headers")),out,"Video");
+    }
+    t.waitForResume();merging=true;t.paused=false;t.percent=-1;t.message="Preparing audio…";
    }
    String title=obj.optString("title","LocalClip").replaceAll("[^\\p{L}\\p{M}\\p{N} _-]","").trim();
    if(title.isEmpty())title="LocalClip";
@@ -61,34 +66,51 @@ public class VideoJob extends Service {
    ContentValues v=new ContentValues();v.put("_display_name",file);v.put("mime_type","video/mp4");v.put("relative_path","Download/LocalClip");v.put("is_pending",1);
    target=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
    if(target==null)throw new IOException();
-   if(split||hls){
-    File sound=hls?video:audio;
-    ContentResolver r=getContentResolver();
-    long needed=video.length()+audio.length();
+   ContentResolver r=getContentResolver();
+   if(split||hls||convert){
+    File sound=(hls||convert)?video:audio;
+    long needed=video.length()+(split?audio.length():0);
     if(getFilesDir().getUsableSpace()<needed+1048576L)throw new IOException("Storage full");
-    try{
-     if(obj.optBoolean("convert"))throw new IOException("Audio conversion required");
-     Mux.write(r,target,video,sound,t);
-     Mux.check(r,target);
-    }catch(Exception first){
-     if(t.cancelled)throw new InterruptedException();
-     t.percent=-1;t.message="Preparing audio…";
-     try(OutputStream out=new BufferedOutputStream(r.openOutputStream(target,"wt"),262144)){
-      merge(t,video,sound,true,out);
+    boolean done=false;
+    if(!hls&&!convert){
+     try{
+      Mux.write(r,target,video,sound,t);
+      Mux.check(r,target);
+      done=true;
+     }catch(Exception first){
+      if(t.cancelled)throw new InterruptedException();
      }
-     Mux.check(r,target);
+    }
+    if(!done){
+     if(t.cancelled)throw new InterruptedException();
+     if(hls){
+      try{
+       t.percent=-1;t.message="Preparing MP4…";
+       merge(t,video,sound,false,merged);
+       Mux.check(merged);
+       done=true;
+      }catch(Exception first){
+       if(t.cancelled)throw new InterruptedException();
+      }
+     }
+     if(!done){
+      t.percent=-1;t.message="Preparing audio…";
+      merge(t,video,sound,true,merged);
+      Mux.check(merged);
+     }
+     copyToMedia(t,merged,r,target);
     }
    }else{
-    try(OutputStream out=new BufferedOutputStream(getContentResolver().openOutputStream(target),262144)){
+    try(OutputStream out=new BufferedOutputStream(r.openOutputStream(target),262144)){
      t.get(obj.getString("url"),headers(obj.optJSONObject("headers")),out,"Video");
     }
-    if(obj.optBoolean("verify")) {
-     try{Mux.check(getContentResolver(),target);}catch(Exception ex){throw new IOException("No playable audio found. Try another quality.");}
+    if(obj.optBoolean("verify")){
+     try{Mux.check(r,target);}catch(Exception ex){throw new IOException("No playable audio found. Try another quality.");}
     }
    }
    if(t.cancelled)throw new InterruptedException();
    v.clear();v.put("is_pending",0);
-   if(getContentResolver().update(target,v,null,null)!=1)throw new IOException();
+   if(r.update(target,v,null,null)!=1)throw new IOException();
    saved=target;target=null;msg="Video saved";
   }catch(Exception e){
    if(t.cancelled)msg="Video cancelled";
@@ -97,21 +119,51 @@ public class VideoJob extends Service {
    else if(e instanceof IOException&&e.getMessage()!=null&&!e.getMessage().contains("/")&&e.getMessage().length()<75)msg=e.getMessage();
   }finally{
    if(target!=null)try{getContentResolver().delete(target,null,null);}catch(Exception ignored){}
-   video.delete();audio.delete();
+   video.delete();audio.delete();merged.delete();
    final String done=msg;
    handler.post(()->{handler.removeCallbacks(update);result=done;active=null;merging=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();nm.notify(95,note(done));});
   }
  }
- void merge(Transfer t,File v,File a,boolean transcode,OutputStream out)throws Exception{
+ void copyToMedia(Transfer t,File src,ContentResolver r,Uri target)throws Exception{
+  long total=src.length(),copied=0;
+  try(InputStream in=new BufferedInputStream(new FileInputStream(src),262144);
+      OutputStream out=new BufferedOutputStream(r.openOutputStream(target,"wt"),262144)){
+   byte[] buf=new byte[131072];int n;
+   while((n=in.read(buf))!=-1){
+    if(t.cancelled)throw new InterruptedException();
+    out.write(buf,0,n);copied+=n;
+    if(total>0)t.percent=(int)Math.min(99,copied*100L/total);
+   }
+   out.flush();
+  }
+ }
+ void merge(Transfer t,File v,File a,boolean transcode,File outFile)throws Exception{
+  outFile.delete();
   File libs=Resolver.unpack(this,"merge.zip","ff4"),runtime=Resolver.runtime(this);
-  ProcessBuilder b=new ProcessBuilder(getApplicationInfo().nativeLibraryDir+"/libffmpeg.so","-nostdin","-v","error","-protocol_whitelist","file","-f",vtype(v),"-i",v.getPath(),"-protocol_whitelist","file","-f",vtype(a),"-i",a.getPath(),"-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a",transcode?"aac":"copy","-movflags","+frag_keyframe+empty_moov+default_base_moof","-f","mp4","pipe:1");
+  boolean same=v.equals(a);
+  List<String> cmd=new ArrayList<>();
+  cmd.add(getApplicationInfo().nativeLibraryDir+"/libffmpeg.so");
+  cmd.add("-y");cmd.add("-nostdin");cmd.add("-v");cmd.add("error");
+  if(same){cmd.add("-fflags");cmd.add("+genpts");}
+  cmd.add("-protocol_whitelist");cmd.add("file");cmd.add("-i");cmd.add(v.getPath());
+  if(!same){cmd.add("-protocol_whitelist");cmd.add("file");cmd.add("-i");cmd.add(a.getPath());}
+  cmd.add("-map");cmd.add("0:v:0");
+  cmd.add("-map");cmd.add(same?"0:a:0":"1:a:0");
+  cmd.add("-c:v");cmd.add("copy");
+  if(transcode){cmd.add("-c:a");cmd.add("aac");cmd.add("-b:a");cmd.add("192k");cmd.add("-ac");cmd.add("2");}
+  else{cmd.add("-c:a");cmd.add("copy");cmd.add("-bsf:a");cmd.add("aac_adtstoasc");}
+  cmd.add("-movflags");cmd.add("+faststart");
+  cmd.add("-f");cmd.add("mp4");cmd.add(outFile.getPath());
+  ProcessBuilder b=new ProcessBuilder(cmd);
   b.environment().put("LD_LIBRARY_PATH",libs+":"+runtime+"/usr/lib");b.redirectError(new File("/dev/null"));
-  java.lang.Process p=b.start();long bytes=0;
-  try(InputStream input=p.getInputStream()){
-   byte[] data=new byte[131072];int n;
-   while((n=input.read(data))!=-1){if(t.cancelled)throw new InterruptedException();out.write(data,0,n);bytes+=n;t.message="Finishing  ·  "+bytes/1048576+" MB";}
-   if(p.waitFor()!=0||bytes<512)throw new IOException();
+  java.lang.Process p=b.start();
+  try{
+   while(!p.waitFor(250,java.util.concurrent.TimeUnit.MILLISECONDS)){
+    if(t.cancelled)throw new InterruptedException();
+    long mb=outFile.length()/1048576L;
+    if(mb>0)t.message="Finishing  ·  "+mb+" MB";
+   }
+   if(p.exitValue()!=0||outFile.length()<512)throw new IOException();
   }finally{p.destroyForcibly();}
  }
- String vtype(File f)throws Exception{try(InputStream in=new FileInputStream(f)){int first=in.read();return first==0x47?"mpegts":first==0x1a?"matroska":first==0xff?"aac":"mov";}}
 }

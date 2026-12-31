@@ -5,7 +5,7 @@ import java.util.*;
 /** Rules from assets/easylist.txt, see tools/filters.py. */
 final class Filters {
  private static volatile Set<String> block=Collections.emptySet(),third=Collections.emptySet(),allow=Collections.emptySet();
- private static volatile String[] paths=new String[0];
+ private static volatile java.util.regex.Pattern pathPattern;
  static volatile String css="";
  static void load(InputStream stream)throws IOException{
   Set<String> b=new HashSet<>(),t=new HashSet<>(),a=new HashSet<>();
@@ -22,7 +22,16 @@ final class Filters {
     case 'C':c.append(v).append("{display:none!important}\n");break;
    }
   }
-  block=b;third=t;allow=a;paths=p.toArray(new String[0]);css=c.toString();
+  java.util.regex.Pattern compiled=null;
+  if(!p.isEmpty()){
+   StringBuilder re=new StringBuilder();
+   for(int i=0;i<p.size();i++){
+    if(i>0)re.append('|');
+    re.append(java.util.regex.Pattern.quote(p.get(i)));
+   }
+   compiled=java.util.regex.Pattern.compile(re.toString());
+  }
+  block=b;third=t;allow=a;pathPattern=compiled;css=c.toString();
  }
  private static boolean listed(Set<String> set,String h){
   for(String part=h;part.contains(".");part=part.substring(part.indexOf('.')+1))if(set.contains(part))return true;
@@ -44,7 +53,8 @@ final class Filters {
   if(Links.ad(h,path))return true;
   if(listed(block,h))return true;
   if(!site(h).equals(site(page))&&listed(third,h))return true;
-  if(path!=null)for(String part:paths)if(path.contains(part))return true;
+  java.util.regex.Pattern pat=pathPattern;
+  if(path!=null&&pat!=null&&pat.matcher(path).find())return true;
   return false;
  }
 }

@@ -27,3 +27,13 @@ assert not list(clips(dict(formats=[dict(playlist,acodec='none')])))
 assert list(clips(dict(formats=[playlist,direct])))[0]['url']==direct['url']
 assert list(clips(dict(formats=[playlist],age_limit=18)))[0]['hls']
 print('Playlist ranking and metadata checks passed')
+av1_4k=dict(video,url='https://cdn.example.org/av1.mp4',vcodec='av01.0.12M.08',width=3840,height=2160,vbr=9000)
+h264_1080=dict(video,url='https://cdn.example.org/h264.mp4',vcodec='avc1.640028',width=1920,height=1080,vbr=4000)
+vp9_1080=dict(video,url='https://cdn.example.org/vp9.mp4',vcodec='vp09.00.40.08',width=1920,height=1080,vbr=8000)
+opus_audio=dict(audio,url='https://cdn.example.org/a.webm',ext='webm',acodec='opus')
+items=list(clips(dict(formats=[vp9_1080,av1_4k,h264_1080,audio,opus_audio])))
+assert items[0]['url']==h264_1080['url'] and items[0]['audio']==audio['url'] and not items[0]['convert']
+assert items[1]['url']==av1_4k['url']
+items_opus=list(clips(dict(formats=[h264_1080,opus_audio])))
+assert items_opus[0]['convert'] is True
+print('H.264/AAC playback compatibility checks passed')
