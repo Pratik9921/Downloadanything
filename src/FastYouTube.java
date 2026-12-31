@@ -27,11 +27,18 @@ class FastYouTube {
    "visionOS","26.5.23O471","Apple","RealityDevice17,1",0
   ),
   new Client(
+   "TVHTML5","7.20260707.07.00","7",
+   "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
+   "","", "", "",0
+  ),
+  new Client(
    "ANDROID_VR","1.65.10","28",
    "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
    "Android","12L","Oculus","Quest 3",32
   )
  };
+
+ static final String[] REGIONS = {"IN", "US"};
 
  private static final Pattern CODECS=Pattern.compile("codecs=\"([^\"]+)\"");
  private static final Pattern CLEN=Pattern.compile("(?:[?&])clen=(\\d+)");
@@ -48,6 +55,7 @@ class FastYouTube {
  }
 
  static String thumbUrl(String id){return "https://i.ytimg.com/vi/"+id+"/hqdefault.jpg";}
+ static String mqThumbUrl(String id){return "https://i.ytimg.com/vi/"+id+"/mqdefault.jpg";}
  static String embedUrl(String id){return "https://www.youtube.com/embed/"+id+"?autoplay=1&playsinline=1&rel=0";}
 
  static String formatDuration(long sec){
@@ -95,14 +103,37 @@ class FastYouTube {
   return Math.max(0,len);
  }
 
+ /** Estimates full stream size from average bitrate when server omits contentLength. */
+ static long estimateSize(long exact,long br,long durationSec){
+  if(exact>0)return exact;
+  if(br>0&&durationSec>0)return (br*durationSec)/8L;
+  return 0;
+ }
+ static long estimateSize(JSONObject f,long durationSec){
+  return estimateSize(parseSize(f),f.optLong("averageBitrate",f.optLong("bitrate",0)),durationSec);
+ }
+
+ /** Rejects truncated preview/trailer segments when the video itself is much longer. */
+ static boolean isTruncatedPreview(long approxMs,long fullDurationSec){
+  if(fullDurationSec<60||approxMs<=0)return false;
+  return approxMs<(fullDurationSec*1000L*7L)/10L;
+ }
+ static boolean isTruncatedPreview(JSONObject f,long fullDurationSec){
+  return isTruncatedPreview(f.optLong("approxDurationMs",0),fullDurationSec);
+ }
+
  String buildBody(Client c,String id)throws JSONException{
+  return buildBody(c,id,"IN");
+ }
+
+ String buildBody(Client c,String id,String region)throws JSONException{
   JSONObject client=new JSONObject()
    .put("clientName",c.name)
    .put("clientVersion",c.version)
    .put("hl","en")
-   .put("gl","IN")
-   .put("osName",c.osName)
-   .put("osVersion",c.osVersion);
+   .put("gl",region);
+  if(!c.osName.isEmpty())client.put("osName",c.osName);
+  if(!c.osVersion.isEmpty())client.put("osVersion",c.osVersion);
   if(!c.make.isEmpty())client.put("deviceMake",c.make);
   if(!c.model.isEmpty())client.put("deviceModel",c.model);
   if(c.sdk>0)client.put("androidSdkVersion",c.sdk);
@@ -117,8 +148,8 @@ class FastYouTube {
  protected String postJson(Client c,String endpoint,String body,Map<String,String> headers)throws IOException{
   HttpURLConnection conn=(HttpURLConnection)URI.create(endpoint).toURL().openConnection();
   conn.setRequestMethod("POST");
-  conn.setConnectTimeout(3500);
-  conn.setReadTimeout(4500);
+  conn.setConnectTimeout(4500);
+  conn.setReadTimeout(6000);
   conn.setDoOutput(true);
   for(Map.Entry<String,String> e:headers.entrySet())conn.setRequestProperty(e.getKey(),e.getValue());
   try(OutputStream out=conn.getOutputStream()){out.write(body.getBytes("UTF-8"));}
@@ -151,23 +182,44 @@ class FastYouTube {
   String endpoint="https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
   JSONArray best=new JSONArray();
   for(Client c:CLIENTS){
-   if(stop!=null&&stop.isStopped())return new JSONArray();
-   try{
-    Map<String,String> reqHeaders=new HashMap<>();
-    reqHeaders.put("Content-Type","application/json");
-    reqHeaders.put("User-Agent",c.ua);
-    reqHeaders.put("X-YouTube-Client-Name",c.id);
-    reqHeaders.put("X-YouTube-Client-Version",c.version);
-    String raw=postJson(c,endpoint,buildBody(c,id),reqHeaders);
+   for(String region:REGIONS){
     if(stop!=null&&stop.isStopped())return new JSONArray();
-    JSONArray parsed=parsePlayer(new JSONObject(raw),id,c.ua);
-    if(parsed.length()>best.length()||(parsed.length()>0&&maxQuality(parsed)>maxQuality(best))){
-     best=parsed;
-    }
-    if(best.length()>=2&&maxQuality(best)>=720)return best;
-   }catch(Exception ignored){}
+    try{
+     Map<String,String> reqHeaders=new HashMap<>();
+     reqHeaders.put("Content-Type","application/json");
+     reqHeaders.put("User-Agent",c.ua);
+     reqHeaders.put("X-YouTube-Client-Name",c.id);
+     reqHeaders.put("X-YouTube-Client-Version",c.version);
+     reqHeaders.put("Origin","https://www.youtube.com");
+     String raw=postJson(c,endpoint,buildBody(c,id,region),reqHeaders);
+     if(stop!=null&&stop.isStopped())return new JSONArray();
+     JSONArray parsed=parsePlayer(new JSONObject(raw),id,c.ua,c.name);
+     if(parsed.length()>best.length()||(parsed.length()>0&&maxQuality(parsed)>maxQuality(best))){
+      best=parsed;
+     }
+     if(best.length()>=2&&maxQuality(best)>=720)return best;
+     if(parsed.length()>0)break; // Got playable streams in primary region; try next client only if quality is low.
+    }catch(Exception ignored){}
+   }
   }
   return best;
+ }
+
+ /** Picks the item closest to desired quality (or best playable) for silent download refresh. */
+ static JSONObject pickByQuality(JSONArray items,int wantedQuality){
+  if(items==null||items.length()==0)return null;
+  if(wantedQuality<=0)return items.optJSONObject(0);
+  JSONObject exact=null,best=items.optJSONObject(0);
+  int bestDiff=Integer.MAX_VALUE;
+  for(int i=0;i<items.length();i++){
+   JSONObject o=items.optJSONObject(i);
+   if(o==null)continue;
+   int q=o.optInt("quality",0);
+   if(q==wantedQuality){exact=o;break;}
+   int diff=Math.abs(q-wantedQuality);
+   if(diff<bestDiff){bestDiff=diff;best=o;}
+  }
+  return exact!=null?exact:best;
  }
 
  private static class Ranked {
@@ -197,19 +249,53 @@ class FastYouTube {
  }
 
  static JSONArray parsePlayer(JSONObject root,String id,String ua)throws JSONException{
+  return parsePlayer(root,id,ua,"");
+ }
+
+ static JSONArray parsePlayer(JSONObject root,String id,String ua,String clientName)throws JSONException{
   JSONObject status=root.optJSONObject("playabilityStatus");
   if(status==null||!"OK".equals(status.optString("status")))return new JSONArray();
   JSONObject details=root.optJSONObject("videoDetails");
-  if(details!=null&&details.optBoolean("isLive",false))return new JSONArray();
-  if(details!=null&&details.optBoolean("isLiveContent",false)&&details.optLong("lengthSeconds",0)==0)return new JSONArray();
+  boolean isLive=details!=null&&(details.optBoolean("isLive",false)||(details.optBoolean("isLiveContent",false)&&details.optLong("lengthSeconds",0)==0));
   JSONObject streaming=root.optJSONObject("streamingData");
   if(streaming==null)return new JSONArray();
 
   String title=details==null?"Public video":details.optString("title","Public video");
-  if(title.length()>56)title=title.substring(0,56);
+  if(title.length()>80)title=title.substring(0,80);
   String author=details==null?"":details.optString("author","");
+  String channelId=details==null?"":details.optString("channelId","");
+  String views=details==null?"":details.optString("viewCount","");
   long duration=details==null?0:details.optLong("lengthSeconds",0);
   String thumb=thumbUrl(id);
+  String hlsUrl=streaming.optString("hlsManifestUrl","");
+  String sourceUrl="https://www.youtube.com/watch?v="+id;
+  long now=System.currentTimeMillis();
+  JSONObject streamHeaders=new JSONObject().put("User-Agent",ua);
+
+  // Live streams expose HLS manifest only for real-time playback (no finite download).
+  if(isLive){
+   JSONArray liveOut=new JSONArray();
+   if(Links.valid(hlsUrl)){
+    liveOut.put(new JSONObject()
+     .put("url",hlsUrl)
+     .put("hlsUrl",hlsUrl)
+     .put("hls",true)
+     .put("isLive",true)
+     .put("label","LIVE")
+     .put("title",title)
+     .put("author",author)
+     .put("channelId",channelId)
+     .put("views",views)
+     .put("duration",0)
+     .put("thumb",thumb)
+     .put("videoId",id)
+     .put("sourceUrl",sourceUrl)
+     .put("resolvedAt",now)
+     .put("client",clientName)
+     .put("headers",new JSONObject(streamHeaders.toString())));
+   }
+   return liveOut;
+  }
 
   List<JSONObject> all=new ArrayList<>();
   JSONArray combined=streaming.optJSONArray("formats");
@@ -217,89 +303,109 @@ class FastYouTube {
   JSONArray adaptive=streaming.optJSONArray("adaptiveFormats");
   if(adaptive!=null)for(int i=0;i<adaptive.length();i++){JSONObject f=adaptive.optJSONObject(i);if(f!=null)all.add(f);}
 
+  // First pass: prefer full-duration audio streams (skip short previews).
   JSONObject bestAac=null,bestMp4Audio=null,bestWebmAudio=null;
   long bestAacBr=-1,bestMp4Br=-1,bestWebmBr=-1;
-  for(JSONObject f:all){
-   if(!usableDirect(f))continue;
-   String mime=f.optString("mimeType","").toLowerCase(Locale.ROOT);
-   if(!mime.startsWith("audio/"))continue;
-   String ext=extFromMime(mime);
-   String codec=codecFromMime(mime);
-   long br=f.optLong("bitrate",0);
-   if((ext.equals("mp4")||ext.equals("m4a"))&&isAac(codec)){
-    if(br>bestAacBr){bestAac=f;bestAacBr=br;}
-   }else if(ext.equals("mp4")||ext.equals("m4a")){
-    if(br>bestMp4Br){bestMp4Audio=f;bestMp4Br=br;}
-   }else if(ext.equals("webm")){
-    if(br>bestWebmBr){bestWebmAudio=f;bestWebmBr=br;}
+  for(int pass=0;pass<2;pass++){
+   boolean checkDur=(pass==0);
+   for(JSONObject f:all){
+    if(!usableDirect(f))continue;
+    if(checkDur&&isTruncatedPreview(f,duration))continue;
+    String mime=f.optString("mimeType","").toLowerCase(Locale.ROOT);
+    if(!mime.startsWith("audio/"))continue;
+    String ext=extFromMime(mime);
+    String codec=codecFromMime(mime);
+    long br=f.optLong("bitrate",0);
+    if((ext.equals("mp4")||ext.equals("m4a"))&&isAac(codec)){
+     if(br>bestAacBr){bestAac=f;bestAacBr=br;}
+    }else if(ext.equals("mp4")||ext.equals("m4a")){
+     if(br>bestMp4Br){bestMp4Audio=f;bestMp4Br=br;}
+    }else if(ext.equals("webm")){
+     if(br>bestWebmBr){bestWebmAudio=f;bestWebmBr=br;}
+    }
    }
+   if(bestAac!=null||bestMp4Audio!=null||bestWebmAudio!=null)break;
   }
   JSONObject audio=bestAac!=null?bestAac:(bestMp4Audio!=null?bestMp4Audio:bestWebmAudio);
   String audioExt=audio==null?"":extFromMime(audio.optString("mimeType",""));
   String audioCodec=audio==null?"":codecFromMime(audio.optString("mimeType",""));
   boolean audioNeedsConvert=audio!=null&&(audioExt.equals("webm")||!isAac(audioCodec));
-  long audioSize=audio==null?0:parseSize(audio);
-  JSONObject streamHeaders=new JSONObject().put("User-Agent",ua);
+  long audioSize=audio==null?0:estimateSize(audio,duration);
 
   Map<String,Ranked> bestByRes=new LinkedHashMap<>();
-  for(JSONObject f:all){
-   if(!usableDirect(f))continue;
-   String mime=f.optString("mimeType","").toLowerCase(Locale.ROOT);
-   if(!mime.startsWith("video/"))continue;
-   String ext=extFromMime(mime);
-   String codecs=codecFromMime(mime);
-   String[] parts=codecs.split("\\s*,\\s*");
-   String vcodec=parts.length>0?parts[0]:"";
-   String acodec=parts.length>1?parts[1]:"";
-   boolean hasAudio=parts.length>1||f.optString("audioQuality","").length()>0;
-   boolean split=!hasAudio;
-   if(split&&audio==null)continue;
-   if(!ext.equals("mp4")&&!(split&&ext.equals("webm")))continue;
+  for(int pass=0;pass<2;pass++){
+   boolean checkDur=(pass==0);
+   for(JSONObject f:all){
+    if(!usableDirect(f))continue;
+    if(checkDur&&isTruncatedPreview(f,duration))continue;
+    String mime=f.optString("mimeType","").toLowerCase(Locale.ROOT);
+    if(!mime.startsWith("video/"))continue;
+    String ext=extFromMime(mime);
+    String codecs=codecFromMime(mime);
+    String[] parts=codecs.split("\\s*,\\s*");
+    String vcodec=parts.length>0?parts[0]:"";
+    String acodec=parts.length>1?parts[1]:"";
+    boolean hasAudio=parts.length>1||f.optString("audioQuality","").length()>0;
+    boolean split=!hasAudio;
+    if(split&&audio==null)continue;
+    if(!ext.equals("mp4")&&!(split&&ext.equals("webm")))continue;
 
-   int w=f.optInt("width",0),h=f.optInt("height",0);
-   int quality=(w>0&&h>0)?Math.min(w,h):h;
-   boolean h264=isH264(vcodec);
-   boolean playableVideo=ext.equals("mp4")&&!isExoticVideo(vcodec);
-   boolean goodAudio=split?!audioNeedsConvert:isAac(acodec);
-   int fps=f.optInt("fps",0);
-   long br=f.optLong("bitrate",0);
-   long videoSize=parseSize(f);
-   long totalSize=(videoSize>0&&(!split||audioSize>0))?videoSize+(split?audioSize:0):0;
+    int w=f.optInt("width",0),h=f.optInt("height",0);
+    int quality=(w>0&&h>0)?Math.min(w,h):h;
+    boolean h264=isH264(vcodec);
+    boolean playableVideo=ext.equals("mp4")&&!isExoticVideo(vcodec);
+    boolean goodAudio=split?!audioNeedsConvert:isAac(acodec);
+    int fps=f.optInt("fps",0);
+    long br=f.optLong("bitrate",0);
+    long exactVideo=parseSize(f);
+    long exactAudio=audio==null?0:parseSize(audio);
+    long videoSize=exactVideo>0?exactVideo:estimateSize(f,duration);
+    boolean sizeApprox=(exactVideo<=0)||(split&&exactAudio<=0);
+    long totalSize=(videoSize>0&&(!split||audioSize>0))?videoSize+(split?audioSize:0):0;
 
-   JSONObject item=new JSONObject()
-    .put("url",f.getString("url"))
-    .put("label",quality>0?quality+"p":"Original")
-    .put("title",title)
-    .put("author",author)
-    .put("duration",duration)
-    .put("thumb",thumb)
-    .put("videoId",id)
-    .put("width",w)
-    .put("height",h)
-    .put("size",totalSize)
-    .put("quality",quality)
-    .put("verify",split||hasAudio)
-    .put("fast",true)
-    .put("headers",new JSONObject(streamHeaders.toString()));
-   if(!vcodec.isEmpty())item.put("vcodec",vcodec);
-   if(!acodec.isEmpty())item.put("acodec",acodec);
-   if(split){
-    item.put("audio",audio.getString("url"));
-    item.put("audioHeaders",new JSONObject(streamHeaders.toString()));
-    item.put("convert",audioNeedsConvert);
-   }else if(!isAac(acodec)&&!acodec.isEmpty()){
-    item.put("convert",true);
+    JSONObject item=new JSONObject()
+     .put("url",f.getString("url"))
+     .put("label",quality>0?quality+"p":"Original")
+     .put("title",title)
+     .put("author",author)
+     .put("channelId",channelId)
+     .put("views",views)
+     .put("duration",duration)
+     .put("thumb",thumb)
+     .put("videoId",id)
+     .put("sourceUrl",sourceUrl)
+     .put("resolvedAt",now)
+     .put("client",clientName)
+     .put("width",w)
+     .put("height",h)
+     .put("size",totalSize)
+     .put("sizeApprox",sizeApprox)
+     .put("quality",quality)
+     .put("verify",split||hasAudio)
+     .put("fast",true)
+     .put("headers",new JSONObject(streamHeaders.toString()));
+    if(Links.valid(hlsUrl))item.put("hlsUrl",hlsUrl);
+    if(!vcodec.isEmpty())item.put("vcodec",vcodec);
+    if(!acodec.isEmpty())item.put("acodec",acodec);
+    if(split){
+     item.put("audio",audio.getString("url"));
+     item.put("audioHeaders",new JSONObject(streamHeaders.toString()));
+     item.put("convert",audioNeedsConvert);
+    }else if(!isAac(acodec)&&!acodec.isEmpty()){
+     item.put("convert",true);
+    }
+    if(audio!=null){
+     item.put("sound",audio.getString("url"));
+     item.put("soundHeaders",new JSONObject(streamHeaders.toString()));
+     item.put("soundSize",audioSize);
+    }
+
+    String key=w+"x"+h;
+    int pixels=w>0&&h>0?w*h:quality*quality;
+    Ranked cand=new Ranked(playableVideo?1:0,split,h264,goodAudio,ext.equals("mp4"),fps,br,pixels,quality,item);
+    if(cand.beats(bestByRes.get(key)))bestByRes.put(key,cand);
    }
-   if(audio!=null){
-    item.put("sound",audio.getString("url"));
-    item.put("soundHeaders",new JSONObject(streamHeaders.toString()));
-    item.put("soundSize",audioSize);
-   }
-
-   String key=w+"x"+h;
-   int pixels=w>0&&h>0?w*h:quality*quality;
-   Ranked cand=new Ranked(playableVideo?1:0,split,h264,goodAudio,ext.equals("mp4"),fps,br,pixels,quality,item);
-   if(cand.beats(bestByRes.get(key)))bestByRes.put(key,cand);
+   if(!bestByRes.isEmpty())break;
   }
 
   List<Ranked> sorted=new ArrayList<>(bestByRes.values());
@@ -310,6 +416,25 @@ class FastYouTube {
   });
   JSONArray out=new JSONArray();
   for(int i=0;i<Math.min(36,sorted.size());i++)out.put(sorted.get(i).item);
+  // If direct formats were empty (rare HLS-only response), expose the HLS manifest itself.
+  if(out.length()==0&&Links.valid(hlsUrl)){
+   out.put(new JSONObject()
+    .put("url",hlsUrl)
+    .put("hlsUrl",hlsUrl)
+    .put("hls",true)
+    .put("label","HLS")
+    .put("title",title)
+    .put("author",author)
+    .put("channelId",channelId)
+    .put("views",views)
+    .put("duration",duration)
+    .put("thumb",thumb)
+    .put("videoId",id)
+    .put("sourceUrl",sourceUrl)
+    .put("resolvedAt",now)
+    .put("client",clientName)
+    .put("headers",new JSONObject(streamHeaders.toString())));
+  }
   return out;
  }
 

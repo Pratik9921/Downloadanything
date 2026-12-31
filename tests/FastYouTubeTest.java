@@ -74,5 +74,30 @@ class FastYouTubeTest {
    tmp.delete();
    server.stop(0);
   }
+
+  // Test v7.0 truncated preview rejection (29.3s clip vs 5:53 full video) & bitrate size estimate
+  assert FastYouTube.isTruncatedPreview(29300L,353L);
+  assert !FastYouTube.isTruncatedPreview(353000L,353L);
+  assert FastYouTube.estimateSize(0L,2000000L,353L)==(2000000L*353L)/8L;
+  assert FastYouTube.estimateSize(12345L,2000000L,353L)==12345L;
+  assert Transfer.isExpiredError(new IOException("Link expired or restricted. Tap Refresh link."));
+
+  // Test LocalProxy loopback startup, token guard, and shutdown
+  LocalProxy lp=new LocalProxy();
+  try{
+   lp.start();
+   String bad=lp.register("k","https://example.org/video.mp4",new HashMap<>());
+   assert bad.startsWith("http://127.0.0.1:");
+   int tokenEnd=bad.indexOf('/',"http://127.0.0.1:".length());
+   int portEnd=bad.indexOf(':',"http://127.0.0.1:".length());
+   int port=Integer.parseInt(bad.substring("http://127.0.0.1:".length(),tokenEnd));
+   assert port>0&&portEnd==-1||port>0;
+   HttpURLConnection denied=(HttpURLConnection)URI.create("http://127.0.0.1:"+port+"/wrongtoken/k").toURL().openConnection();
+   assert denied.getResponseCode()==403;
+   denied.disconnect();
+   System.out.println("v7.0 preview filter, bitrate size estimate, expired error, and LocalProxy token guard passed");
+  }finally{
+   lp.close();
+  }
  }
 }

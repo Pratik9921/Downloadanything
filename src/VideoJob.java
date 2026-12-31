@@ -21,13 +21,13 @@ public class VideoJob extends Service {
   return new Notification.Builder(this,channel).setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("LocalClip  •  Video").setContentText(msg).setContentIntent(pi).setOnlyAlertOnce(true).build();
  }
  static String display(){Transfer t=active;return t==null?result:(t.cancelled?"Cancelling…":(t.paused?"Paused  ·  ":"")+t.message);}
- final Runnable update=new Runnable(){public void run(){if(active!=null){nm.notify(94,note(display()));handler.postDelayed(this,2500);}}};
+ final Runnable update=new Runnable(){public void run(){if(active!=null){nm.notify(94,note(display()));handler.postDelayed(this,2000);}}};
  public int onStartCommand(Intent intent,int flags,int id){
   if(active!=null)return START_NOT_STICKY;
   nm=getSystemService(NotificationManager.class);
   nm.createNotificationChannel(new NotificationChannel(channel,"Video downloads",NotificationManager.IMPORTANCE_LOW));
   startForeground(94,note("Starting…"));
-  Transfer t=new Transfer();t.message="Preparing…";saved=null;active=t;result="";handler.post(update);
+  Transfer t=new Transfer();t.message="Preparing fresh link…";saved=null;active=t;result="";handler.post(update);
   new Thread(()->runJob(t,intent)).start();return START_NOT_STICKY;
  }
  public void onTimeout(int id,int type){Transfer t=active;if(t!=null)t.cancelled=true;stopSelf();}
@@ -36,35 +36,95 @@ public class VideoJob extends Service {
   if(obj!=null){Iterator<String> keys=obj.keys();while(keys.hasNext()){String k=keys.next(),v=obj.optString(k);if(k.matches("(?i)user-agent|referer|origin")&&!v.contains("\n")&&!v.contains("\r"))map.put(k,v);}}
   return map;
  }
+ private static boolean isStale(JSONObject obj){
+  long at=obj.optLong("resolvedAt",0);
+  if(at<=0)return true;
+  return (System.currentTimeMillis()-at)>60_000L;
+ }
  void runJob(Transfer t,Intent i){
-  Uri target=null;String msg="Download failed. Check storage or try a fresh link.";
+  Uri target=null;String msg="Download failed. Check storage or try again.";
   File folder=new File(getNoBackupFilesDir(),"tracks");folder.mkdirs();
   File video=new File(folder,"video.part"),audio=new File(folder,"audio.part"),merged=new File(folder,"merged.mp4");
   try{
    JSONObject obj=new JSONObject(i.getStringExtra("item"));
-   boolean split=obj.has("audio"),hls=obj.optBoolean("hls"),convert=obj.optBoolean("convert");
-   if(hls){
-    try(OutputStream out=new BufferedOutputStream(new FileOutputStream(video),262144)){
-     Segments.fetch(t,obj.getString("url"),headers(obj.optJSONObject("headers")),out);
-    }
-    t.waitForResume();merging=true;t.paused=false;t.percent=-1;t.message="Preparing MP4…";
-   }else if(split){
-    t.parallel(
-     ()->t.getFast(obj.getString("url"),headers(obj.optJSONObject("headers")),video,"Video"),
-     ()->t.getFast(obj.getString("audio"),headers(obj.optJSONObject("audioHeaders")),audio,"Audio")
-    );
-    t.waitForResume();merging=true;t.paused=false;t.percent=-1;t.message="Finishing video…";
-   }else if(convert){
-    t.getFast(obj.getString("url"),headers(obj.optJSONObject("headers")),video,"Video");
-    t.waitForResume();merging=true;t.paused=false;t.percent=-1;t.message="Preparing audio…";
+   String sourceUrl=obj.optString("sourceUrl","");
+   if(sourceUrl.isEmpty()&&obj.has("videoId")&&!obj.optString("videoId").isEmpty()){
+    sourceUrl="https://www.youtube.com/watch?v="+obj.optString("videoId");
    }
-   String title=obj.optString("title","LocalClip").replaceAll("[^\\p{L}\\p{M}\\p{N} _-]","").trim();
-   if(title.isEmpty())title="LocalClip";
-   String file=title+"-"+System.currentTimeMillis()+".mp4";
-   ContentValues v=new ContentValues();v.put("_display_name",file);v.put("mime_type","video/mp4");v.put("relative_path","Download/LocalClip");v.put("is_pending",1);
-   target=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
-   if(target==null)throw new IOException();
-   ContentResolver r=getContentResolver();
+   int wantedQuality=obj.optInt("quality",0);
+   // Always ensure fresh signed URL right at download time if older than 60s.
+   if(Links.valid(sourceUrl)&&isStale(obj)){
+    t.message="Getting fresh link…";
+    JSONObject refreshed=Resolver.freshForDownload(this,sourceUrl,wantedQuality,obj);
+    if(refreshed!=null)obj=refreshed;
+   }
+   for(int attempt=0;attempt<3;attempt++){
+    if(t.cancelled)throw new InterruptedException();
+    video.delete();audio.delete();merged.delete();
+    if(target!=null){try{getContentResolver().delete(target,null,null);}catch(Exception ignored){}target=null;}
+    merging=false;
+    try{
+     target=executeOnce(t,obj,video,audio,merged);
+     msg="Video saved";
+     break;
+    }catch(Exception ex){
+     if(t.cancelled)throw new InterruptedException();
+     if(attempt<2&&Links.valid(sourceUrl)&&Transfer.isExpiredError(ex)){
+      t.percent=-1;
+      t.message="Refreshing expired link… ("+(attempt+1)+"/2)";
+      JSONObject fresh=Resolver.freshForDownload(this,sourceUrl,wantedQuality,null);
+      if(fresh!=null){obj=fresh;t=resetTransfer(t);continue;}
+     }
+     throw ex;
+    }
+   }
+   saved=target;target=null;
+  }catch(Exception e){
+   if(t.cancelled)msg="Video cancelled";
+   else if("Storage full".equals(e.getMessage())||String.valueOf(e.getMessage()).contains("ENOSPC"))msg="Not enough free storage. Free up space and retry.";
+   else if(merging)msg="Could not save both tracks. Choose another quality.";
+   else if(e instanceof IOException&&e.getMessage()!=null&&!e.getMessage().contains("/")&&e.getMessage().length()<85)msg=e.getMessage();
+  }finally{
+   if(target!=null)try{getContentResolver().delete(target,null,null);}catch(Exception ignored){}
+   video.delete();audio.delete();merged.delete();
+   final String done=msg;
+   handler.post(()->{handler.removeCallbacks(update);result=done;active=null;merging=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();nm.notify(95,note(done));});
+  }
+ }
+ private Transfer resetTransfer(Transfer old){
+  Transfer next=new Transfer();
+  next.cancelled=old.cancelled;
+  next.paused=old.paused;
+  next.message="Retrying with fresh link…";
+  active=next;
+  return next;
+ }
+ private Uri executeOnce(Transfer t,JSONObject obj,File video,File audio,File merged)throws Exception{
+  boolean split=obj.has("audio"),hls=obj.optBoolean("hls"),convert=obj.optBoolean("convert");
+  if(hls){
+   try(OutputStream out=new BufferedOutputStream(new FileOutputStream(video),262144)){
+    Segments.fetch(t,obj.getString("url"),headers(obj.optJSONObject("headers")),out);
+   }
+   t.waitForResume();merging=true;t.paused=false;t.percent=-1;t.message="Preparing MP4…";
+  }else if(split){
+   t.parallel(
+    ()->t.getFast(obj.getString("url"),headers(obj.optJSONObject("headers")),video,"Video"),
+    ()->t.getFast(obj.getString("audio"),headers(obj.optJSONObject("audioHeaders")),audio,"Audio")
+   );
+   t.waitForResume();merging=true;t.paused=false;t.percent=-1;t.message="Finishing video…";
+  }else if(convert){
+   t.getFast(obj.getString("url"),headers(obj.optJSONObject("headers")),video,"Video");
+   t.waitForResume();merging=true;t.paused=false;t.percent=-1;t.message="Preparing audio…";
+  }
+  String title=obj.optString("title","LocalClip").replaceAll("[^\\p{L}\\p{M}\\p{N} _-]","").trim();
+  if(title.isEmpty())title="LocalClip";
+  if(title.length()>64)title=title.substring(0,64).trim();
+  String file=title+"-"+System.currentTimeMillis()+".mp4";
+  ContentValues v=new ContentValues();v.put("_display_name",file);v.put("mime_type","video/mp4");v.put("relative_path","Download/LocalClip");v.put("is_pending",1);
+  Uri target=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
+  if(target==null)throw new IOException();
+  ContentResolver r=getContentResolver();
+  try{
    if(split||hls||convert){
     File sound=(hls||convert)?video:audio;
     long needed=video.length()+(split?audio.length():0);
@@ -118,17 +178,10 @@ public class VideoJob extends Service {
    if(t.cancelled)throw new InterruptedException();
    v.clear();v.put("is_pending",0);
    if(r.update(target,v,null,null)!=1)throw new IOException();
-   saved=target;target=null;msg="Video saved";
+   return target;
   }catch(Exception e){
-   if(t.cancelled)msg="Video cancelled";
-   else if("Storage full".equals(e.getMessage())||String.valueOf(e.getMessage()).contains("ENOSPC"))msg="Not enough free storage. Free up space and retry.";
-   else if(merging)msg="Could not save both tracks. Choose another quality.";
-   else if(e instanceof IOException&&e.getMessage()!=null&&!e.getMessage().contains("/")&&e.getMessage().length()<75)msg=e.getMessage();
-  }finally{
-   if(target!=null)try{getContentResolver().delete(target,null,null);}catch(Exception ignored){}
-   video.delete();audio.delete();merged.delete();
-   final String done=msg;
-   handler.post(()->{handler.removeCallbacks(update);result=done;active=null;merging=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();nm.notify(95,note(done));});
+   try{r.delete(target,null,null);}catch(Exception ignored){}
+   throw e;
   }
  }
  void copyToMedia(Transfer t,File src,ContentResolver r,Uri target)throws Exception{

@@ -168,6 +168,10 @@ class Transfer {
  private static final long CHUNK_SIZE=4L*1024L*1024L;
  private static final long MIN_PARALLEL_SIZE=2L*1024L*1024L;
 
+ static boolean isExpiredError(Throwable e){
+  return e!=null&&String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT).contains("expired or restricted");
+ }
+
  void getFast(String url,Map<String,String> headers,File dest,String label)throws Exception{
   if(!Links.valid(url))throw new IOException("Invalid HTTPS link");
   if(!isGoogleVideo(url)){
@@ -194,6 +198,7 @@ class Transfer {
   final int chunkCount=(int)((size+CHUNK_SIZE-1)/CHUNK_SIZE);
   final java.util.concurrent.atomic.AtomicInteger nextChunk=new java.util.concurrent.atomic.AtomicInteger(0);
   final AtomicReference<Exception> error=new AtomicReference<>();
+  final java.util.concurrent.atomic.AtomicBoolean localAbort=new java.util.concurrent.atomic.AtomicBoolean(false);
   progress(slot,0,size);
   try(RandomAccessFile raf=new RandomAccessFile(dest,"rw")){
    raf.setLength(size);
@@ -202,16 +207,16 @@ class Transfer {
    for(int w=0;w<workers;w++){
     Thread th=new Thread(()->{
      byte[] buf=new byte[131072];
-     while(error.get()==null&&!cancelled&&!failed){
+     while(error.get()==null&&!localAbort.get()&&!cancelled&&!failed){
       int idx=nextChunk.getAndIncrement();
       if(idx>=chunkCount)return;
       long start=idx*CHUNK_SIZE;
       long end=Math.min(size-1,start+CHUNK_SIZE-1);
       try{
-       fetchChunk(url,headers,ch,start,end,slot,size,doneBytes,buf,label);
+       fetchChunk(url,headers,ch,start,end,slot,size,doneBytes,buf,label,localAbort);
       }catch(Exception e){
        error.compareAndSet(null,e);
-       failed=true;
+       localAbort.set(true);
        return;
       }
      }
@@ -224,9 +229,9 @@ class Transfer {
   if(error.get()!=null){
    Exception ex=error.get();
    // Some signed googlevideo URLs reject modified ?range= query strings with 403.
-   // Retry once with the untouched original URL using standard HTTP Range headers.
-   if(!cancelled&&ex instanceof Stop&&String.valueOf(ex.getMessage()).contains("expired or restricted")){
-    failed=false;
+   // Retry once locally with the untouched original URL using standard HTTP Range headers
+   // without clearing or racing the sibling parallel track's failed flag.
+   if(!cancelled&&!failed&&ex instanceof Stop&&isExpiredError(ex)){
     dest.delete();
     try(OutputStream out=new BufferedOutputStream(new FileOutputStream(dest),131072)){
      get(url,headers,out,label);
@@ -239,10 +244,11 @@ class Transfer {
   progress(slot,size,size);
  }
 
- private void fetchChunk(String baseUrl,Map<String,String> headers,java.nio.channels.FileChannel ch,long start,long end,int slot,long total,java.util.concurrent.atomic.AtomicLong doneBytes,byte[] buf,String label)throws Exception{
+ private void fetchChunk(String baseUrl,Map<String,String> headers,java.nio.channels.FileChannel ch,long start,long end,int slot,long total,java.util.concurrent.atomic.AtomicLong doneBytes,byte[] buf,String label,java.util.concurrent.atomic.AtomicBoolean localAbort)throws Exception{
   long pos=start;
   int retries=0;
   for(;;){
+   if(localAbort.get())throw new InterruptedException();
    waitForResume();
    HttpURLConnection c=null;
    try{
@@ -260,6 +266,7 @@ class Transfer {
     if(code!=200&&code!=206)throw new Stop("Source returned "+code+". Try a fresh link.");
     InputStream in=c.getInputStream();
     while(pos<=end){
+     if(localAbort.get())throw new InterruptedException();
      waitForResume();
      int max=(int)Math.min(buf.length,end-pos+1);
      int n=in.read(buf,0,max);

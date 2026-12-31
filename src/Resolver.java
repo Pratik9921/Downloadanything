@@ -69,8 +69,38 @@ class Resolver {
  static synchronized void remember(String url,JSONArray data){
   if(data.length()==0)return;
   recent.put(url,data.toString());
-  expiry.put(url,android.os.SystemClock.elapsedRealtime()+(url.startsWith("https://www.youtube.com/watch?v=")?600000:180000));
+  expiry.put(url,android.os.SystemClock.elapsedRealtime()+90000L);
   while(recent.size()>24){String first=recent.keySet().iterator().next();recent.remove(first);expiry.remove(first);}
+ }
+ /** Re-resolves a fresh signed stream URL matching the requested quality (FastYouTube then yt-dlp). */
+ static JSONObject freshForDownload(Context c,String sourceUrl,int wantedQuality,JSONObject fallback){
+  if(!Links.valid(sourceUrl))return fallback;
+  String ytId=FastYouTube.videoId(sourceUrl);
+  if(ytId!=null){
+   try{
+    JSONArray fast=new FastYouTube().resolve(sourceUrl,null);
+    if(fast!=null&&fast.length()>=2&&FastYouTube.maxQuality(fast)>=Math.max(360,wantedQuality)){
+     remember(sourceUrl,fast);
+     JSONObject picked=FastYouTube.pickByQuality(fast,wantedQuality);
+     if(picked!=null)return picked;
+    }
+   }catch(Exception ignored){}
+  }
+  try{
+   JSONArray full=new Resolver().find(c,sourceUrl,true);
+   if(full!=null&&full.length()>0){
+    JSONObject picked=FastYouTube.pickByQuality(full,wantedQuality);
+    if(picked!=null)return picked;
+   }
+  }catch(Exception ignored){}
+  if(ytId!=null){
+   try{
+    JSONArray fast=new FastYouTube().resolve(sourceUrl,null);
+    JSONObject picked=FastYouTube.pickByQuality(fast,wantedQuality);
+    if(picked!=null)return picked;
+   }catch(Exception ignored){}
+  }
+  return fallback;
  }
  private static final Object lock=new Object();
  private static Process server;
