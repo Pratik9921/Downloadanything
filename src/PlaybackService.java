@@ -67,6 +67,8 @@ public class PlaybackService extends Service {
  private volatile Bitmap artBitmap;
  private volatile int resumePosMs;
  private volatile long playSeq;
+ // Bounded HLS <-> direct retry budget so a device that fails both never loops forever.
+ private volatile int streamHops;
  private LocalProxy proxy;
  private boolean serviceStartedForeground;
 
@@ -188,6 +190,7 @@ public class PlaybackService extends Service {
   resumePosMs=0;
   expectedDurationSec=0;
   prepared=false;buffering=true;playing=false;audioOnlyMode=false;
+  streamHops=0;
   releasePlayers();
   notifyMeta();
   notifyState();
@@ -261,9 +264,11 @@ public class PlaybackService extends Service {
   if(audioOnly&&!isLive){
    startAudioOnly(ticket,item,seekMs);
   }else{
-   // Use single native adaptive HLS playlist for automatic rock-solid video+audio sync on first play!
-   boolean autoPreferHls=(seekMs==0&&!item.optBoolean("forceDirect",false));
-   startVideo(ticket,item,seekMs,autoPreferHls);
+   // v7.1 forced the adaptive HLS manifest on first play. On many devices MediaPlayer
+   // cannot play YouTube's separated HLS renditions, so it bounced HLS<->MP4 forever.
+   // Go back to the proven progressive H.264/AAC path and keep HLS only as a retry.
+   streamHops=0;
+   startVideo(ticket,item,seekMs,false);
   }
  }
 
@@ -282,23 +287,32 @@ public class PlaybackService extends Service {
   requestFocus(); // Do not hang silently if focus isn't immediately granted.
 
   String hlsUrl=item.optString("hlsUrl","");
+  boolean hlsOk=Links.valid(hlsUrl);
+  boolean hlsItem=item.optBoolean("hls");
+  boolean directOk=Links.valid(item.optString("url"))&&!hlsItem;
+  boolean splitOk=directOk&&item.has("audio")&&Links.valid(item.optString("audio"));
+  boolean forceHls=preferHls&&hlsOk;
   String playUrl;
   boolean useSplit=false;
   String splitAudioUrl="";
   JSONObject splitAudioHdr=null;
-  if((item.optBoolean("isLive")||preferHls)&&Links.valid(hlsUrl)){
+  if((item.optBoolean("isLive")||forceHls)&&hlsOk){
    playUrl=hlsUrl;
-  }else if(item.optBoolean("hls")&&Links.valid(item.optString("url"))){
-   playUrl=item.optString("url");
-  }else if(item.has("audio")&&Links.valid(item.optString("audio"))){
+  }else if(splitOk){
    playUrl=directOrProxy("v_"+currentVideoId+"_"+selectedIdx,item.optString("url"),item.optJSONObject("headers"));
    splitAudioUrl=directOrProxy("a_"+currentVideoId+"_"+selectedIdx,item.optString("audio"),item.optJSONObject("audioHeaders"));
    splitAudioHdr=item.optJSONObject("audioHeaders");
    useSplit=true;
+  }else if(directOk){
+   playUrl=directOrProxy("v_"+currentVideoId+"_"+selectedIdx,item.optString("url"),item.optJSONObject("headers"));
+  }else if(hlsItem&&Links.valid(item.optString("url"))){
+   playUrl=item.optString("url");
+  }else if(hlsOk){
+   playUrl=hlsUrl;
   }else{
    playUrl=directOrProxy("v_"+currentVideoId+"_"+selectedIdx,item.optString("url"),item.optJSONObject("headers"));
   }
-  final boolean usedHls=playUrl.equals(hlsUrl)||item.optBoolean("hls");
+  final boolean usedHls=playUrl.equals(hlsUrl)||hlsItem;
 
   try{
    final MediaPlayer vp=new MediaPlayer();
@@ -320,7 +334,8 @@ public class PlaybackService extends Service {
     ap.setOnErrorListener((mp,w,e)->{
      if(ticket!=playSeq||ap!=audioPlayer)return true;
      // If split audio fails, fall back cleanly to adaptive HLS manifest if available.
-     if(Links.valid(hlsUrl)&&!usedHls){
+     if(streamHops<2&&Links.valid(hlsUrl)&&!usedHls){
+      streamHops++;
       main.post(()->startVideo(ticket,item,safePos(vp),true));
      }
      return true;
@@ -374,25 +389,27 @@ public class PlaybackService extends Service {
    });
    vp.setOnErrorListener((mp,what,extra)->{
     if(ticket!=playSeq||mp!=videoPlayer)return true;
-    if(usedHls&&item.has("url")&&!playUrl.equals(item.optString("url"))){
-     // HLS failed on device -> retry direct MP4 stream!
+    if(streamHops<2&&usedHls&&directOk&&!playUrl.equals(item.optString("url"))){
+     // HLS failed on device -> retry the progressive MP4 stream (max twice).
+     streamHops++;
      startVideo(ticket,item,safePos(mp),false);
      return true;
     }
-    if(!usedHls&&Links.valid(hlsUrl)&&!playUrl.equals(hlsUrl)){
-     // Direct stream failed -> retry adaptive HLS manifest!
+    if(streamHops<2&&!usedHls&&hlsOk&&!playUrl.equals(hlsUrl)){
+     // Direct stream failed -> retry the adaptive HLS manifest (max twice).
+     streamHops++;
      startVideo(ticket,item,safePos(mp),true);
      return true;
     }
     buffering=false;playing=false;notifyState();
-    Listener l=listener;if(l!=null)l.onError("Playback error ("+what+"/"+extra+"). Try web fallback or another quality.");
+    Listener l=listener;if(l!=null)l.onError("Playback error ("+what+"/"+extra+"). Try another quality or Refresh.");
     return true;
    });
    vp.prepareAsync();
   }catch(Exception e){
-   if(!usedHls&&Links.valid(hlsUrl)){startVideo(ticket,item,seekMs,true);return;}
+   if(streamHops<2&&!usedHls&&Links.valid(hlsUrl)){streamHops++;startVideo(ticket,item,seekMs,true);return;}
    buffering=false;playing=false;notifyState();
-   Listener l=listener;if(l!=null)l.onError("Playback failed. Opening web fallback…");
+   Listener l=listener;if(l!=null)l.onError("Playback failed. Tap Refresh to retry.");
   }
  }
 
@@ -455,7 +472,7 @@ public class PlaybackService extends Service {
   if(!audioOnlyMode||currentItem==null)return;
   int pos=getPosition();
   boolean wasPlaying=playing;
-  if(wasPlaying)startVideo(playSeq,currentItem,pos,true);
+  if(wasPlaying)startVideo(playSeq,currentItem,pos,false);
  }
 
  public void switchQuality(int idx){

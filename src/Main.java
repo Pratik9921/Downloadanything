@@ -103,6 +103,42 @@ public class Main extends Activity implements PlaybackService.Listener {
   +"setInterval(()=>{sendUrl();hookVideos();cleanAds();},650);"
   +"sendUrl();hookVideos();cleanAds();})();";
 
+ // Snaptube-style floating download arrow: appears on the right edge of ANY site
+ // as soon as a <video>, a YouTube embed iframe or a media resource is detected.
+ static final String MEDIA_ARROW_JS="(()=>{if(window.__lcDl)return;window.__lcDl=1;"
+  +"const ytRe=/youtube(?:-nocookie)?\\.com\\/(?:embed|shorts|v)\\/([A-Za-z0-9_-]{11})/;"
+  +"const hasMedia=()=>{try{"
+  +"for(const v of document.querySelectorAll('video')){const s=v.currentSrc||v.src||'';"
+  +"if(s&&s.indexOf('blob:')!==0)return true;if(v.querySelector('source[src]'))return true;}"
+  +"for(const f of document.querySelectorAll('iframe[src]')){if(ytRe.test(f.src||''))return true;}"
+  +"}catch(e){}"
+  +"try{for(const e of performance.getEntriesByType('resource')){const n=e.name||'';"
+  +"if(/\\.(mp4|m3u8|webm|mkv)(\\?|$)/i.test(n))return true;}}catch(e){}"
+  +"return false;};"
+  +"const collect=()=>{const out=[];"
+  +"const push=u=>{try{if(!u)return;if(u.indexOf('blob:')===0)return;if(out.indexOf(u)<0)out.push(u);}catch(e){}};"
+  +"try{document.querySelectorAll('video').forEach(v=>{push(v.currentSrc);push(v.src);"
+  +"v.querySelectorAll('source[src]').forEach(s=>push(s.src));});}catch(e){}"
+  +"try{document.querySelectorAll('iframe[src]').forEach(f=>{if(ytRe.test(f.src||''))push(f.src);});}catch(e){}"
+  +"try{document.querySelectorAll('a[href]').forEach(a=>{const h=a.href||'';"
+  +"if(/\\.(mp4|m3u8|webm)(\\?|#|$)/i.test(h))push(h);});}catch(e){}"
+  +"try{performance.getEntriesByType('resource').forEach(e=>{const n=e.name||'';"
+  +"if(/\\.(mp4|m3u8|webm|mkv)(\\?|$)/i.test(n))push(n);});}catch(e){}"
+  +"return out;};"
+  +"const grab=()=>{try{const c=collect();"
+  +"if(window.LocalClip&&window.LocalClip.webMedia)window.LocalClip.webMedia(JSON.stringify(c.slice(0,10)),location.href,document.title||'');"
+  +"}catch(e){}};"
+  +"const add=()=>{try{if(!document.body)return;"
+  +"let b=document.getElementById('__lc_dl');"
+  +"if(!b){b=document.createElement('div');b.id='__lc_dl';"
+  +"b.style.cssText='position:fixed;z-index:2147483646;right:0;top:40%;width:42px;height:42px;border-radius:21px 0 0 21px;background:#ff0033;color:#fff;font:700 19px/42px system-ui,Arial;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.5);display:none;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent';"
+  +"b.textContent='⬇';"
+  +"b.addEventListener('click',function(ev){ev.preventDefault();ev.stopPropagation();grab();},true);"
+  +"document.body.appendChild(b);}"
+  +"b.style.display=hasMedia()?'block':'none';"
+  +"}catch(e){}};"
+  +"setInterval(add,900);add();})();";
+
  // Service binding
  PlaybackService player;
  boolean bound;
@@ -302,6 +338,10 @@ public class Main extends Activity implements PlaybackService.Listener {
   ndp.setMargins(0,dp(5),dp(5),0);
   bellWrap.addView(notifDot,ndp);
   headerBar.addView(bellWrap,dp(40),dp(40));
+
+  TextView dlBtn=iconBtn("↓",19,ink,v->{pop(v);openLibrary();});
+  dlBtn.setTypeface(Typeface.DEFAULT_BOLD);
+  headerBar.addView(dlBtn,dp(38),dp(40));
 
   TextView searchBtn=iconBtn("🔍",19,ink,v->{pop(v);toggleSearch();});
   headerBar.addView(searchBtn,dp(40),dp(40));
@@ -1299,6 +1339,7 @@ public class Main extends Activity implements PlaybackService.Listener {
   if(text.isEmpty()){toast("Enter a search or video link");return;}
   if(hideBar){hideKeyboard();searchRow.setVisibility(View.GONE);if(!watchOpen)headerBar.setVisibility(View.VISIBLE);}
   String extracted=Links.extractUrl(text);
+  if(extracted.length()>7&&extracted.regionMatches(true,0,"http://",0,7))extracted="https://"+extracted.substring(7);
   if(!extracted.contains("://")&&extracted.contains(".")&&!extracted.contains(" "))extracted="https://"+extracted;
   if(Links.valid(extracted)){
    clipChip.setVisibility(View.GONE);
@@ -1342,7 +1383,7 @@ public class Main extends Activity implements PlaybackService.Listener {
   s.setAllowFileAccess(false);s.setAllowContentAccess(false);
   s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
   s.setMediaPlaybackRequiresUserGesture(false);
-  s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+  s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
   s.setSupportMultipleWindows(blocking);
   String ua=s.getUserAgentString();
   if(ua!=null&&ua.contains("; wv"))s.setUserAgentString(ua.replace("; wv",""));
@@ -1382,10 +1423,12 @@ public class Main extends Activity implements PlaybackService.Listener {
     pageHost.set(Links.host(link));
     if(Links.valid(link)&&!link.equals(activePageUrl))activeMediaSrc="";
     view.evaluateJavascript(SPA_HOOK_JS,null);
+    view.evaluateJavascript(MEDIA_ARROW_JS,null);
    }
    public void onPageFinished(WebView view,String link){
     pageHost.set(Links.host(link));
     view.evaluateJavascript(SPA_HOOK_JS,null);
+    view.evaluateJavascript(MEDIA_ARROW_JS,null);
     if(blocking){
      injectCss(view,AD_AND_BANNER_CSS,"__lc_ad_css");
      if(!Filters.css.isEmpty())injectCss(view,Filters.css,"__lc_el_css");
@@ -1453,6 +1496,9 @@ public class Main extends Activity implements PlaybackService.Listener {
    });
   }
   @JavascriptInterface public void onMediaPause(){}
+  @JavascriptInterface public void webMedia(final String urlsJson,final String pageUrl,final String title){
+   runOnUiThread(()->{if(!isDestroyed())onWebMedia(urlsJson,pageUrl,title);});
+  }
   @JavascriptInterface public void openLink(final String href){
    runOnUiThread(()->{
     if(isDestroyed()||href==null)return;
@@ -1598,6 +1644,52 @@ public class Main extends Activity implements PlaybackService.Listener {
     info.put(link,item);found.add(link);
    }
   }
+ }
+
+ /**
+  * Snaptube-style floating arrow result: the injected page script hands us the media URLs it
+  * found on the current page. No YouTube lookup is needed — the URLs go straight to the dock.
+  */
+ void onWebMedia(String urlsJson,String pageUrl,String title){
+  if(pageUrl!=null&&Links.valid(pageUrl))activePageUrl=pageUrl;
+  JSONArray arr;
+  try{arr=new JSONArray(urlsJson==null?"[]":urlsJson);}catch(Exception e){arr=new JSONArray();}
+  List<String> urls=new ArrayList<>();
+  for(int i=0;i<arr.length()&&urls.size()<12;i++){
+   String u=arr.optString(i,"");
+   if(!Links.valid(u)||urls.contains(u))continue;
+   if(blocking&&Links.ad(Links.host(u),Uri.parse(u).getPath()))continue;
+   urls.add(u);
+  }
+  if(urls.isEmpty()){toast("No downloadable video found on this page");return;}
+  for(String u:urls){
+   String ytId=FastYouTube.videoId(u);
+   if(ytId!=null){openVideo(new YouTubeApi.FeedItem(ytId,"Loading video…","","","","","",FastYouTube.thumbUrl(ytId),"",false,false));return;}
+  }
+  resetFound();
+  activeMediaSrc=urls.get(0);
+  activeVideoUrl=Links.valid(activePageUrl)?activePageUrl:urls.get(0);
+  String t=(title==null||title.trim().isEmpty())?"Video":title.trim();
+  if(t.length()>90)t=t.substring(0,90);
+  for(String u:urls){
+   try{
+    boolean isHls=Links.hls(u);
+    JSONObject hdr=new JSONObject();
+    if(Links.valid(activePageUrl)){
+     hdr.put("Referer",activePageUrl);
+     String h=Links.host(activePageUrl);
+     if(!h.isEmpty())hdr.put("Origin","https://"+h);
+    }
+    JSONObject e=new JSONObject().put("url",u).put("label",isHls?"HLS":"MP4").put("title",t)
+     // resolvedAt in the future keeps VideoJob from "refreshing" a page-scraped URL it cannot resolve.
+     .put("sourceUrl",activeVideoUrl).put("resolvedAt",System.currentTimeMillis()+3600_000L).put("headers",hdr);
+    if(isHls)e.put("hls",true);
+    info.put(u,e);found.add(u);
+   }catch(Exception ignored){}
+  }
+  index=0;
+  if(found.isEmpty()){toast("No downloadable video found on this page");return;}
+  showDock();showResult();
  }
 
  String qualityLabel(int n){

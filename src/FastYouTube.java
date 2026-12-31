@@ -32,11 +32,23 @@ class FastYouTube {
    "com.google.ios.youtube.producer/0.147.945",
    "","","","",0
   ),
-  // Secondary Samsung Tizen fallback.
+  // ANDROID_VR: full adaptive set (H.264 up to 4K) + one combined format. No PO token.
   new Client(
-   "TVHTML5","5.20260707","7",
-   "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
-   "Tizen","2.4.0","Samsung","UKS9800",0
+   "ANDROID_VR","1.65.10","28",
+   "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12; en_US; Quest 3) gzip",
+   "Android","12","Oculus","Quest 3",32
+  ),
+  // ANDROID: full adaptive set up to 4K, no PO token required for the player call.
+  new Client(
+   "ANDROID","21.26.364","3",
+   "com.google.android.youtube/21.26.364 (Linux; U; Android 14; en_US) gzip",
+   "Android","14","","",34
+  ),
+  // IOS: adaptive set up to 4K + HLS manifest.
+  new Client(
+   "IOS","21.26.4","5",
+   "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
+   "iPhone","18.1.0.22B83","Apple","iPhone16,2",0
   )
  };
 
