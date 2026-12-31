@@ -183,7 +183,7 @@ class Transfer {
   }
   if(total<=MIN_PARALLEL_SIZE){
    try(OutputStream out=new BufferedOutputStream(new FileOutputStream(dest),131072)){
-    get(total>0?withRangeParam(url,0,total-1):url,headers,out,label);
+    get(url,headers,out,label);
    }
    return;
   }
@@ -221,7 +221,20 @@ class Transfer {
    }
    for(Thread th:pool)th.join();
   }
-  if(error.get()!=null)throw error.get();
+  if(error.get()!=null){
+   Exception ex=error.get();
+   // Some signed googlevideo URLs reject modified ?range= query strings with 403.
+   // Retry once with the untouched original URL using standard HTTP Range headers.
+   if(!cancelled&&ex instanceof Stop&&String.valueOf(ex.getMessage()).contains("expired or restricted")){
+    failed=false;
+    dest.delete();
+    try(OutputStream out=new BufferedOutputStream(new FileOutputStream(dest),131072)){
+     get(url,headers,out,label);
+    }
+    return;
+   }
+   throw ex;
+  }
   if(cancelled||failed)throw new InterruptedException();
   progress(slot,size,size);
  }

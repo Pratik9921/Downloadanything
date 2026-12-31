@@ -63,11 +63,12 @@ public class Main extends Activity {
   +"v.addEventListener('ended',()=>{window.LocalClip&&window.LocalClip.onMediaPause();});"
   +"if(!v.paused&&v.currentTime>0)reportMedia(v,true);"
   +"});}catch(e){}};"
+  +"if(!window.__lcNoPop){window.__lcNoPop=1;const _o=window.open;window.open=function(u){try{if(u&&window.LocalClip)window.LocalClip.openLink(String(u));}catch(e){}return null;};}"
   +"document.addEventListener('click',e=>{try{"
   +"const a=e.target&&e.target.closest?e.target.closest('a[href]'):null;"
   +"if(!a)return;const href=a.href||'';"
   +"if((a.target==='_blank'||a.target==='_new')&&/^https?:\\/\\//.test(href)){"
-  +"e.preventDefault();window.LocalClip&&window.LocalClip.openLink(href);}"
+  +"e.preventDefault();e.stopPropagation();window.LocalClip&&window.LocalClip.openLink(href);}"
   +"}catch(err){}},true);"
   +"const wrap=fn=>function(){const r=fn.apply(this,arguments);setTimeout(()=>{sendUrl();hookVideos();},70);return r;};"
   +"history.pushState=wrap(history.pushState);history.replaceState=wrap(history.replaceState);"
@@ -206,10 +207,29 @@ public class Main extends Activity {
     if(isDestroyed()||href==null)return;
     String next=href.startsWith("http://")?"https://"+href.substring(7):href;
     if(!Links.valid(next)||web==null)return;
+    if(!allowNewWindowUrl(next)){
+     blocked++;updateAdBadge();
+     return;
+    }
     lastLoadedUrl=next;
     web.loadUrl(next);
    });
   }
+ }
+
+ boolean allowNewWindowUrl(String next){
+  if(!blocking)return true;
+  Uri u=Uri.parse(next);
+  String h=u.getHost(),p=u.getPath();
+  String cur=pageHost.get();
+  if(Links.ad(h,p)||Filters.blocked(h,p,cur))return false;
+  if(cur!=null&&!cur.isEmpty()&&!Links.isSearchHost(cur)){
+   String target=Links.host(next);
+   boolean same=Links.is(target,cur)||Links.is(cur,target);
+   // Block cross-site popunders (e.g. rotating betting/ad redirects) while keeping video platforms & search links working.
+   if(!same&&Links.platform(next).isEmpty())return false;
+  }
+  return true;
  }
 
  boolean isYouTubeVideoUrl(String u){return u!=null&&isYouTubeUrl(u)&&FastYouTube.videoId(u)!=null;}
@@ -395,8 +415,8 @@ public class Main extends Activity {
    if(web!=null&&web.canGoBack()&&!manualBarOverride){web.goBack();}
    else{manualBarOverride=true;setTheaterMode(false);}
   });
-  FrameLayout.LayoutParams fbp=new FrameLayout.LayoutParams(dp(38),dp(38),Gravity.TOP|Gravity.START);
-  fbp.setMargins(dp(10),dp(10),0,0);
+  FrameLayout.LayoutParams fbp=new FrameLayout.LayoutParams(dp(38),dp(38),Gravity.BOTTOM|Gravity.START);
+  fbp.setMargins(dp(12),0,0,dp(14));
   contentArea.addView(floatBackBtn,fbp);
 
   // Minimal floating three-dot Download menu button (just like YouTube's three-dot sheet!)
@@ -661,8 +681,7 @@ public class Main extends Activity {
       if(handled||target==null)return;
       handled=true;
       String next=target.startsWith("http://")?"https://"+target.substring(7):target;
-      Uri nu=Uri.parse(next);
-      if(blocking&&Filters.blocked(nu.getHost(),nu.getPath(),pageHost.get())){
+      if(!allowNewWindowUrl(next)){
        blocked++;updateAdBadge();
        temp.destroy();return;
       }
@@ -706,8 +725,8 @@ public class Main extends Activity {
    public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest r){
     Uri u=r.getUrl();
     String raw=u==null?"":u.toString();
-    boolean userMain=r.isForMainFrame()&&r.hasGesture();
-    if(blocking&&(!userMain||Links.ad(u==null?null:u.getHost(),u==null?null:u.getPath()))&&Filters.blocked(u==null?null:u.getHost(),u==null?null:u.getPath(),pageHost.get())){
+    String h=u==null?null:u.getHost(),p=u==null?null:u.getPath();
+    if(blocking&&(Links.ad(h,p)||(!r.hasGesture()&&Filters.blocked(h,p,pageHost.get())))){
      blocked++;updateAdBadge();return true;
     }
     if(raw.startsWith("http://")&&r.isForMainFrame()){
@@ -1001,17 +1020,30 @@ public class Main extends Activity {
   final String pageSnap=activePageUrl;
   new Thread(()->{
    JSONArray results=null;
+   JSONArray fastFallback=null;
    if(ytId!=null){
     try{
      JSONArray fast=new FastYouTube().resolve(input,()->task.stopped);
-     if(fast!=null&&fast.length()>0){results=fast;Resolver.remember(input,fast);}
+     if(fast!=null&&fast.length()>0){
+      fastFallback=fast;
+      if(fast.length()>=2&&FastYouTube.maxQuality(fast)>=720){
+       results=fast;Resolver.remember(input,fast);
+      }
+     }
     }catch(Exception ignored){}
    }
    if((results==null||results.length()==0)&&!task.stopped){
     if(ytId!=null)runOnUiThread(()->{
-     if(resolver==task&&!isDestroyed())dockStatus.setText("Switching to full engine…");
+     if(resolver==task&&!isDestroyed())dockStatus.setText("Fetching all qualities…");
     });
-    try{results=task.find(getApplicationContext(),input,fresh);}catch(Exception ignored){}
+    try{
+     JSONArray full=task.find(getApplicationContext(),input,fresh);
+     if(full!=null&&full.length()>0)results=full;
+    }catch(Exception ignored){}
+   }
+   if((results==null||results.length()==0)&&fastFallback!=null&&fastFallback.length()>0){
+    results=fastFallback;
+    Resolver.remember(input,fastFallback);
    }
    if((results==null||results.length()==0)&&!task.stopped&&ytId==null&&Links.valid(mediaSnap)){
     try{

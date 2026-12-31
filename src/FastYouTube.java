@@ -20,20 +20,16 @@ class FastYouTube {
  }
 
  static final Client[] CLIENTS = {
+  // Matches yt-dlp 2026.12.12 _DEFAULT_JSLESS_CLIENTS (no JS player & no GVS PO token required).
+  new Client(
+   "VISIONOS","1.02","101",
+   "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+   "visionOS","26.5.23O471","Apple","RealityDevice17,1",0
+  ),
   new Client(
    "ANDROID_VR","1.65.10","28",
    "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
    "Android","12L","Oculus","Quest 3",32
-  ),
-  new Client(
-   "IOS","21.26.4","5",
-   "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-   "iPhone","18.3.2.22D82","Apple","iPhone16,2",0
-  ),
-  new Client(
-   "ANDROID","21.26.364","3",
-   "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
-   "Android","11","","",30
   )
  };
 
@@ -139,10 +135,21 @@ class FastYouTube {
   return buf.toString("UTF-8");
  }
 
+ static int maxQuality(JSONArray items){
+  int best=0;
+  if(items==null)return 0;
+  for(int i=0;i<items.length();i++){
+   JSONObject o=items.optJSONObject(i);
+   if(o!=null)best=Math.max(best,o.optInt("quality",0));
+  }
+  return best;
+ }
+
  JSONArray resolve(String url,StopCheck stop){
   String id=videoId(url);
   if(id==null)return new JSONArray();
   String endpoint="https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+  JSONArray best=new JSONArray();
   for(Client c:CLIENTS){
    if(stop!=null&&stop.isStopped())return new JSONArray();
    try{
@@ -154,10 +161,13 @@ class FastYouTube {
     String raw=postJson(c,endpoint,buildBody(c,id),reqHeaders);
     if(stop!=null&&stop.isStopped())return new JSONArray();
     JSONArray parsed=parsePlayer(new JSONObject(raw),id,c.ua);
-    if(parsed.length()>0)return parsed;
+    if(parsed.length()>best.length()||(parsed.length()>0&&maxQuality(parsed)>maxQuality(best))){
+     best=parsed;
+    }
+    if(best.length()>=2&&maxQuality(best)>=720)return best;
    }catch(Exception ignored){}
   }
-  return new JSONArray();
+  return best;
  }
 
  private static class Ranked {
