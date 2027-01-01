@@ -35,3 +35,9 @@ To use your own signing identity set SECURE_KEYSTORE to an absolute path and pro
 The app packages the network rules generated at build time. The Rust builder tests serialization and request matching before packaging. The JVM tests cover URL validation, filtering of media candidates, HTTP range responses, local progress restoration, changed resources and fallback behavior. Live site compatibility, download throughput, large files and OEM storage behavior require tests on real devices.
 
 See [SecureCredits.txt](../assets/SecureCredits.txt), [Credits.txt](../assets/Credits.txt), [GPL3.txt](../assets/GPL3.txt), [LAME-LICENSE.txt](../assets/LAME-LICENSE.txt) and [Cargo.lock](shields/Cargo.lock) for dependencies and filter attribution.
+
+Optional Android framework smoke test from this directory
+
+    gradle -PuiChecks :app:testDebugUnitTest
+
+This exercises the activity, tabs, direct media candidate, bookmarks and sheets in Robolectric. It writes images under app/build/reports/secure. Use real devices to check site playback, SAF grants and network routing. For a native shield on the Linux test host build the host library with cargo build --release --lib --locked inside shields and set SHIELDS_HOST_LIB to the absolute path to shields/target/release.

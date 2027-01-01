@@ -112,7 +112,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
         }
         fun hideDrawer() { scope.launch { drawer.close() } }
         fun showDrawer() { focus.clearFocus(); keyboard?.hide(); scope.launch { drawer.open() } }
-        Box(Modifier.fillMaxSize().background(Ink)) {
+        Surface(modifier=Modifier.fillMaxSize(),color=Ink,contentColor=White) {
             ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=full==null && a.ready,
                 drawerContent={
                     ModalDrawerSheet(drawerContainerColor=Surface1, modifier=Modifier.width(310.dp)) {
@@ -122,7 +122,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
                 Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
                     if (a.ready) {
                         if (page == null) {
-                            Box(Modifier.weight(1f)) { StartPage(a,::showDrawer) }
+                            Box(Modifier.weight(1f)) { StartPage(a) }
                         } else {
                             Row(Modifier.fillMaxWidth().padding(horizontal=4.dp,vertical=3.dp),
                                 verticalAlignment=Alignment.CenterVertically) {
@@ -192,7 +192,8 @@ val BrowserActivity.hue: Color get() = when(mode) {
         else Glyph(Icons.AutoMirrored.Rounded.ArrowBack,"Back") {
             if (p.view.canGoBack()) p.view.goBack() else a.select(null)
         }
-        if (p==null) Glyph(Icons.Rounded.Bookmarks,"Bookmarks",Silver) { a.panel=Panel.SAVED }
+        if (p==null && !a.normal) Glyph(Icons.Rounded.VerifiedUser,"Shield",Silver) { a.panel=Panel.SHIELD }
+        else if (p==null) Glyph(Icons.Rounded.Bookmarks,"Bookmarks",Silver) { a.panel=Panel.SAVED }
         else Glyph(Icons.Rounded.Refresh,"Reload") { p.view.reload() }
         Box(Modifier.size(46.dp).clip(CircleShape).background(accent.copy(.14f)),contentAlignment=Alignment.Center) {
             if (p==null) Glyph(Icons.Rounded.Home,"Home",accent) { a.select(null) }
@@ -201,7 +202,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
         }
         IconButton(onClick={a.panel=Panel.TABS}) {
             Box(Modifier.size(23.dp).border(1.8.dp,White,RoundedCornerShape(6.dp)),contentAlignment=Alignment.Center) {
-                Text(a.pages.size.toString(),fontSize=12.sp,fontWeight=FontWeight.Bold)
+                Text(a.pages.size.toString(),color=White,fontSize=12.sp,fontWeight=FontWeight.Bold)
             }
         }
         if (!a.normal) Glyph(Icons.Rounded.Close,"End session") { a.finish() }
@@ -264,7 +265,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
         modifier=Modifier.fillMaxWidth().background(accent.copy(.10f)).padding(5.dp))
 }
 @OptIn(ExperimentalFoundationApi::class)
-@Composable private fun StartPage(a: BrowserActivity,menu:()->Unit) {
+@Composable private fun StartPage(a: BrowserActivity) {
     val hue=accent
     val dialIcons=listOf(Icons.Rounded.PlayArrow,Icons.Rounded.CameraAlt,Icons.Rounded.Facebook,Icons.Rounded.Close,
         Icons.Rounded.PushPin,Icons.Rounded.Forum)
@@ -332,7 +333,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
                     }.padding(horizontal=12.dp,vertical=17.dp),verticalAlignment=Alignment.CenterVertically) {
                         Icon(if(proxy) Icons.Rounded.Public else Icons.Rounded.VisibilityOff,null,tint=h, modifier=Modifier.size(20.dp))
                         Spacer(Modifier.width(9.dp))
-                        Text(if(proxy) "Proxy tab" else "Private tab",fontSize=14.sp,fontWeight=FontWeight.Medium)
+                        Text(if(proxy) "Proxy tab" else "Private tab",color=White,fontSize=14.sp,fontWeight=FontWeight.Medium)
                     }
                 }
             }

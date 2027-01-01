@@ -56,3 +56,20 @@ dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     testImplementation 'junit:junit:4.13.2'
 }
+
+// Opt in to the Android framework test and screenshot on a host without KVM.
+if (project.hasProperty("uiChecks")) {
+    android.sourceSets.test.java.srcDirs += ['src/uiChecks/java']
+    android.testOptions.unitTests.includeAndroidResources = true
+    dependencies { testImplementation 'org.robolectric:robolectric:4.14.1' }
+    android.testOptions.unitTests.all {
+        maxHeapSize = "1300m"
+        if (System.getenv("ROBOLECTRIC_JARS")) {
+            systemProperty 'robolectric.dependency.dir', System.getenv("ROBOLECTRIC_JARS")
+            systemProperty 'robolectric.offline', 'true'
+        }
+        if (System.getenv("SHIELDS_HOST_LIB")) {
+            systemProperty 'java.library.path', System.getenv("SHIELDS_HOST_LIB")
+        }
+    }
+}

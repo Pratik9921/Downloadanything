@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -94,7 +95,7 @@ import kotlinx.coroutines.*
                             if (!it) { a.history.clear(); a.persist("history",a.history) }
                         })
                     }
-                    Entry(Icons.Rounded.ManageSearch,"Search with DuckDuckGo","Only submitted searches are sent") { a.go("https://duckduckgo.com/",true) }
+                    Entry(Icons.AutoMirrored.Rounded.ManageSearch,"Search with DuckDuckGo","Only submitted searches are sent") { a.go("https://duckduckgo.com/",true) }
                     var ask by remember { mutableStateOf(false) }
                     Entry(Icons.Rounded.DeleteOutline,"Clear browsing data","Close normal tabs, remove cookies, web storage and local history") { ask=true }
                     if(ask) AlertDialog(onDismissRequest={ask=false},title={Text("Clear browsing data?")},
