@@ -61,14 +61,14 @@ jobs:
           fi
           unset KEY_B64
           gradle :app:assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk Secure-8.0-preview.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Secure-8.0-preview.apk
-          sha256sum Secure-8.0-preview.apk > SHA256SUMS
+          cp app/build/outputs/apk/release/app-release.apk Secure-8.1-preview.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Secure-8.1-preview.apk
+          sha256sum Secure-8.1-preview.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: Secure-8.0-preview
+          name: Secure-8.1-preview
           path: |
-            secure/Secure-8.0-preview.apk
+            secure/Secure-8.1-preview.apk
             secure/SHA256SUMS
           if-no-files-found: error
           retention-days: 30

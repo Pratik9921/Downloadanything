@@ -78,7 +78,9 @@ import kotlinx.coroutines.*
                     }
                 }
                 if (p!=null) {
-                    Caption(p.hits.get().toString()+" blocked in this tab")
+                    Caption(maxOf(p.displayedHits,p.hits.get()).toString()+" requests blocked in this tab")
+                    Text("Hidden banners are separate from this count. Some ads inside a video may still play.",
+                        color=Silver,fontSize=13.sp)
                     Entry(Icons.Rounded.Security,if(p.filtering)"Turn off for this site" else "Enable for this site","Reload this page") { a.toggleSite(p) }
                 }
                 Entry(Icons.Rounded.Tune,"Privacy settings") { a.panel=Panel.PRIVACY }
@@ -95,7 +97,7 @@ import kotlinx.coroutines.*
                             if (!it) { a.history.clear(); a.persist("history",a.history) }
                         })
                     }
-                    Entry(Icons.AutoMirrored.Rounded.ManageSearch,"Search with DuckDuckGo","Only submitted searches are sent") { a.go("https://duckduckgo.com/",true) }
+                    Entry(Icons.AutoMirrored.Rounded.ManageSearch,"Search with Google","Only submitted searches are sent") { a.go(Policy.google,true) }
                     var ask by remember { mutableStateOf(false) }
                     Entry(Icons.Rounded.DeleteOutline,"Clear browsing data","Close normal tabs, remove cookies, web storage and local history") { ask=true }
                     if(ask) AlertDialog(onDismissRequest={ask=false},title={Text("Clear browsing data?")},
@@ -114,18 +116,33 @@ import kotlinx.coroutines.*
                     color=Silver,modifier=Modifier.padding(vertical=12.dp),fontSize=14.sp)
                 Entry(Icons.Rounded.Info,"Open-source credits") { a.panel=null; credits(a) }
             }
-            Panel.MEDIA -> if (p!=null && a.normal) MediaOptions(a,p)
+            Panel.MEDIA -> if (p!=null && a.canSave) MediaOptions(a,p)
             Panel.PROXY -> {
                 var server by remember { mutableStateOf(a.prefs.getString("server","").orEmpty()) }
-                Heading("Proxy tab","Use an HTTP proxy you trust. Normal tabs keep their current connection. No proxy is provided.")
+                var query by remember { mutableStateOf(a.pendingProxy) }
+                Heading("Search or browse","Choose how to connect. Normal search works without a proxy.")
+                OutlinedTextField(query,{query=it},modifier=Modifier.fillMaxWidth(),singleLine=true,
+                    label={Text("Search Google or enter URL")})
+                Spacer(Modifier.height(12.dp))
+                Action(if (query.isBlank()) "Open Google" else "Go in normal tab",Icons.Rounded.Search,Modifier.fillMaxWidth()) {
+                    a.go(query.ifBlank { Policy.google },true)
+                }
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(color=Line)
+                Caption("Optional HTTP proxy")
                 OutlinedTextField(server,{server=it},modifier=Modifier.fillMaxWidth(),singleLine=true,
                     label={Text("Host and port")},placeholder={Text("proxy.example.org:8080")})
-                Text("No direct fallback. No downloads in this window. This setting does not protect other apps or guarantee anonymity.",
-                    color=Silver,fontSize=14.sp,modifier=Modifier.padding(vertical=15.dp))
-                Action("Open proxy tab",Icons.Rounded.Public,Modifier.fillMaxWidth(),Policy.proxy(server)!=null) {
-                    a.prefs.edit().putString("server",server.trim()).apply()
-                    a.startActivity(Intent(a,ProxyActivity::class.java).putExtra("server",server.trim()).putExtra("page",a.pendingProxy))
-                    a.panel=null
+                Text("Use a server you trust. Proxy tabs and their downloads stay on that route. There is no automatic direct fallback.",
+                    color=Silver,fontSize=13.sp,modifier=Modifier.padding(vertical=12.dp))
+                OutlinedButton(onClick={
+                    val target=Policy.address(query.ifBlank { Policy.google })
+                    if(target==null) a.say("Enter an HTTPS address or search term") else {
+                        a.prefs.edit().putString("server",server.trim()).apply()
+                        a.startActivity(Intent(a,ProxyActivity::class.java).putExtra("server",server.trim()).putExtra("page",target))
+                        a.panel=null
+                    }
+                },modifier=Modifier.fillMaxWidth().height(50.dp),enabled=Policy.proxy(server)!=null) {
+                    Text("Open through proxy")
                 }
             }
             Panel.SHORTCUT -> {
@@ -148,36 +165,41 @@ import kotlinx.coroutines.*
 
 fun credits(a: BrowserActivity) {
     val text = a.assets.open("SecureCredits.txt").bufferedReader().use { it.readText() }
-    android.app.AlertDialog.Builder(a).setTitle("Secure 8.0").setMessage(text).setPositiveButton("Done",null).show()
+    android.app.AlertDialog.Builder(a).setTitle("Secure credits").setMessage(text).setPositiveButton("Done",null).show()
 }
 
 @Composable private fun MediaOptions(a: BrowserActivity,p: Page) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    val items = p.media.toList().sortedWith(compareBy<Media> { it.list }.thenBy { it.audio })
-    val direct = items.filterNot { it.list }
+    val items = p.media.toList().sortedWith(compareBy<Media> { !it.detail.startsWith("Playing") }.thenBy { it.list }.thenBy { it.audio })
+    val direct = items.filter { it.savable }
     var url by remember(p) { mutableStateOf("") }
     val selected = direct.firstOrNull { it.url==url } ?: direct.firstOrNull()
-    Heading("Save media",p.title.take(110))
+    Heading("Download",p.title.take(110))
+    if (a.proxy) Text("Proxy connection",color=Sky,fontSize=13.sp)
     if (direct.isEmpty()) {
-        Text(if(items.isEmpty()) "No direct media link found on this page. Some sites expose only a player or protected streams."
-        else "This page uses streaming playlists. This preview saves direct video and audio files.",
-            color=Silver,fontSize=15.sp,lineHeight=22.sp)
-        Spacer(Modifier.height(16.dp))
-        Action("Scan page again",Icons.Rounded.Refresh,Modifier.fillMaxWidth()) { a.scan(p) }
-        return
-    }
-    Caption("Available files")
-    direct.forEachIndexed { index, m ->
-        Row(Modifier.fillMaxWidth().padding(bottom=8.dp).clip(Round)
-            .background(if (m==selected) accent.copy(.11f) else Surface2).clickable { url=m.url }
-            .padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
-            Icon(if (m.audio) Icons.Rounded.MusicNote else Icons.Rounded.Movie,null,tint=accent)
-            Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
-                Text(m.ext.uppercase()+"   "+m.detail.ifEmpty { "Source " + (index+1) },fontWeight=FontWeight.SemiBold)
-                Text(Uri.parse(m.url).host.orEmpty(),color=Silver,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+        val yt=Policy.isYouTube(Uri.parse(p.url).host)
+        if (p.scanning) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("Checking this page…",modifier=Modifier.padding(vertical=14.dp))
+        } else {
+            Text(when {
+                yt -> "YouTube has not offered a direct file. For offline viewing, use Download in YouTube when available."
+                items.isNotEmpty() -> "This player uses separate DASH tracks. Secure can save direct files and compatible HLS videos."
+                p.hasPlayer -> "A player is visible, but the site has not offered a complete media file."
+                else -> "No media link found yet. Tap the red arrow again when a video appears."
+            },color=Silver,fontSize=15.sp,lineHeight=22.sp)
+            Spacer(Modifier.height(16.dp))
+            if (yt && a.normal) {
+                Action("Open in YouTube",Icons.Rounded.SmartDisplay,Modifier.fillMaxWidth()) {
+                    val open=Intent(Intent.ACTION_VIEW,Uri.parse(p.url)).setPackage("com.google.android.youtube")
+                    runCatching { a.startActivity(open); a.panel=null }.onFailure { a.say("YouTube app unavailable") }
+                }
+                Spacer(Modifier.height(8.dp))
             }
-            RadioButton(m==selected,onClick={url=m.url})
+            OutlinedButton(onClick={a.scan(p,true)},modifier=Modifier.fillMaxWidth()) { Text("Check again") }
         }
+        TextButton(onClick={a.panel=Panel.DOWNLOADS}) { Text("My downloads") }
+        return
     }
     if(selected!=null) {
         fun start(asMp3:Boolean) {
@@ -194,7 +216,20 @@ fun credits(a: BrowserActivity) {
             a.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Media link",selected.url))
             a.say("Link copied")
         }) { Text("Copy direct link") }
-        Text("Save only media you have permission to download. Links may expire. Temporary storage is needed while saving.",color=Silver,fontSize=12.sp)
+        Text(if(selected.list) "Clear HLS only. Saved as TS or MP4. A paused HLS file restarts." else "Save only media you have permission to download.",color=Silver,fontSize=12.sp)
+    }
+    Caption("Choose a file")
+    direct.forEachIndexed { index, m ->
+        Row(Modifier.fillMaxWidth().padding(bottom=8.dp).clip(Round)
+            .background(if (m==selected) accent.copy(.11f) else Surface2).clickable { url=m.url }
+            .padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
+            Icon(if (m.audio) Icons.Rounded.MusicNote else Icons.Rounded.Movie,null,tint=accent)
+            Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
+                Text(if(m.list)"HLS video · best available" else m.ext.uppercase()+"   "+m.detail.ifEmpty { "Source " + (index+1) },fontWeight=FontWeight.SemiBold)
+                Text(Uri.parse(m.url).host.orEmpty(),color=Silver,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            RadioButton(m==selected,onClick={url=m.url})
+        }
     }
 }
 

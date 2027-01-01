@@ -43,8 +43,8 @@ fun Context.saveToPhone(name: String, mime: String, gallery: Boolean = false,
     }
 }
 
-class JobInfo(val id: String, val name: String, var url: String, val type: String,
-              val ua: String, val mp3: Boolean, saved: String = "") {
+class JobInfo(val id: String, var name: String, var url: String, val type: String,
+              val ua: String, val mp3: Boolean, saved: String = "",val server:String = "") {
     var status by mutableStateOf(if (saved.isEmpty()) "Paused" else "Saved")
     var uri by mutableStateOf(saved)
     var bytes by mutableLongStateOf(0L)
@@ -53,55 +53,64 @@ class JobInfo(val id: String, val name: String, var url: String, val type: Strin
     var running by mutableStateOf(false)
     var queued by mutableStateOf(false)
     @Volatile var stopped = false
-    val mime get() = if (mp3) "audio/mpeg" else android.webkit.MimeTypeMap.getSingleton()
-        .getMimeTypeFromExtension(type) ?: "application/octet-stream"
+    val mime get() = when {
+        mp3 -> "audio/mpeg"
+        name.endsWith(".ts") -> "video/mp2t"
+        name.endsWith(".mp4") -> "video/mp4"
+        else -> android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(type) ?: "application/octet-stream"
+    }
 }
 
 object Transfers {
     val rows = mutableStateListOf<JobInfo>()
     private var loaded = false
     var active by mutableStateOf<JobInfo?>(null)
-    private val prefsKey = "local_transfers"
+    private var prefsKey = "local_transfers"
     fun restore(c: Context) {
         if (loaded) return
         loaded = true
+        if (c is ProxyActivity) prefsKey = "proxy_transfers"
         val raw = c.getSharedPreferences(prefsKey,0).getString("list","[]")
         runCatching {
             val a = JSONArray(raw)
             for (i in 0 until a.length()) {
                 val r = a.getJSONArray(i)
                 rows.add(JobInfo(r.getString(0),r.getString(1),r.getString(2),r.getString(3),
-                    r.getString(4),r.getBoolean(5),r.getString(6)))
+                    r.getString(4),r.getBoolean(5),r.getString(6),r.optString(7)))
             }
         }
     }
     fun persist(c: Context) {
         val all = JSONArray()
         rows.forEach { j ->
-            all.put(JSONArray().put(j.id).put(j.name).put(j.url).put(j.type).put(j.ua).put(j.mp3).put(j.uri))
+            all.put(JSONArray().put(j.id).put(j.name).put(j.url).put(j.type).put(j.ua).put(j.mp3).put(j.uri).put(j.server))
         }
         c.getSharedPreferences(prefsKey,0).edit().putString("list",all.toString()).apply()
     }
     fun add(a: BrowserActivity, p: Page, media: Media, mp3: Boolean) {
-        if (!a.normal || media.list || Policy.https(media.url) == null) return
-        if (rows.any { it.url == media.url && it.mp3 == mp3 }) {
+        if (!a.canSave || !media.savable || Policy.https(media.url) == null) return
+        if (rows.any { it.url == media.url && it.mp3 == mp3 && it.server==a.proxyServer }) {
             a.panel = Panel.DOWNLOADS
             return a.say("Already in Downloads")
         }
         val title = Policy.fileName(p.title.ifBlank { Uri.parse(media.url).lastPathSegment.orEmpty().substringBeforeLast('.') })
         val job = JobInfo(UUID.randomUUID().toString(),title + "." + if(mp3)"mp3" else media.ext,
-            media.url,media.ext,p.view.settings.userAgentString,mp3)
+            media.url,media.ext,p.view.settings.userAgentString,mp3,server=a.proxyServer)
         rows.add(0,job)
         resume(a,job)
         a.panel = Panel.DOWNLOADS
     }
     fun resume(c: Context, job: JobInfo) {
         if (job.running || job.queued || job.uri.isNotEmpty()) return
+        if (c !is BrowserActivity || job.server!=c.proxyServer || c.proxy && Policy.proxy(job.server)==null) {
+            job.status="Reopen with the original proxy"
+            return
+        }
         job.stopped = false
         job.status = "Queued"
         job.queued = true
         persist(c)
-        runCatching { c.startForegroundService(Intent(c,TransferService::class.java)) }.onFailure {
+        runCatching { c.startForegroundService(Intent(c,if (c.proxy) ProxyTransferService::class.java else TransferService::class.java)) }.onFailure {
             job.status = "Reopen Secure to retry"
             job.queued = false
         }
@@ -124,7 +133,10 @@ object Transfers {
     }
 }
 
-class TransferService : Service() {
+class ProxyTransferService : TransferService()
+open class TransferService : Service() {
+    private val routed get() = this is ProxyTransferService
+    private val notificationId get() = if (routed) 10 else 9
     companion object {
         val http = OkHttpClient.Builder().followSslRedirects(false).connectTimeout(12,TimeUnit.SECONDS)
             .readTimeout(30,TimeUnit.SECONDS).build()
@@ -135,12 +147,13 @@ class TransferService : Service() {
     private fun notice(text: String) = Notification.Builder(this,"download")
         .setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("Secure")
         .setContentText(text).setOngoing(true).setOnlyAlertOnce(true)
-        .setContentIntent(PendingIntent.getActivity(this,1,Intent(this, MainActivity::class.java)
-            .setAction("app.secure.browser.DOWNLOADS"),PendingIntent.FLAG_IMMUTABLE)).build()
+        .setContentIntent(PendingIntent.getActivity(this,notificationId,Intent(this, if(routed) ProxyActivity::class.java else MainActivity::class.java)
+            .putExtra("server",Transfers.active?.server ?: Transfers.rows.firstOrNull { it.queued }?.server)
+            .setAction("app.secure.browser.DOWNLOADS"),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
     override fun onBind(intent: Intent?) = null
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         notifications.createNotificationChannel(NotificationChannel("download","Downloads",NotificationManager.IMPORTANCE_LOW))
-        startForeground(9,notice("Preparing download"))
+        startForeground(notificationId,notice("Preparing download"))
         if (worker?.isActive != true) worker = scope.launch {
             while (isActive) {
                 val job = Transfers.rows.lastOrNull { it.queued } ?: break
@@ -157,6 +170,7 @@ class TransferService : Service() {
                 } catch (e: Exception) {
                     job.status = when {
                         job.stopped -> "Paused"
+                        e is PlaylistError -> e.message ?: "Unsupported playlist"
                         e is UnsupportedOperationException -> "Audio format unavailable"
                         e is IOException && e.message?.startsWith("Link expired")==true -> "Link expired or restricted"
                         e is IOException && e.message?.startsWith("Server busy")==true -> "Server busy · retry later"
@@ -179,7 +193,8 @@ class TransferService : Service() {
         val dir = File(filesDir,j.id)
         var last = 0L
         var since = 0L
-        val file = RangeFile(http,j.url,j.ua,dir,{ j.stopped }) { bytes,total ->
+        val network = DownloadRoute.bind(http,routed,j.server)
+        val report: (Long,Long)->Unit = { bytes,total ->
             val now = SystemClock.elapsedRealtime()
             val rate = if (since > 0 && now>since) (bytes-last)*1000/(now-since) else 0L
             if (now-since>600) { last=bytes; since=now }
@@ -189,10 +204,15 @@ class TransferService : Service() {
                     j.total=total
                     j.speed=rate.coerceAtLeast(0)
                     j.status = "Downloading"
-                    notifications.notify(9,notice(pretty(bytes)+" downloaded"))
+                    notifications.notify(notificationId,notice(pretty(bytes)+" downloaded"))
                 }
             }
-        }.run()
+        }
+        val file = if (j.type=="m3u8") {
+            val vod=ClearPlaylist(network,j.ua,dir,{j.stopped},report).save(j.url)
+            if (!j.mp3) withContext(Dispatchers.Main) { j.name=j.name.substringBeforeLast('.')+"."+vod.extension }
+            vod
+        } else RangeFile(network,j.url,j.ua,dir,{j.stopped},report).run()
         if (j.stopped) throw InterruptedIOException()
         withContext(Dispatchers.Main) { j.status = if (j.mp3) "Converting to MP3" else "Saving"; j.speed=0 }
         val uri = saveToPhone(j.name,j.mime) { out ->

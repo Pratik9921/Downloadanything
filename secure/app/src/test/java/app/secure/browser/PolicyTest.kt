@@ -14,7 +14,7 @@ class PolicyTest {
     @Test fun addressAndSearch() {
         assertEquals("https://m.youtube.com/",Policy.address("m.youtube.com"))
         assertEquals("https://example.org/video?a=b",Policy.address("http://example.org/video?a=b&utm_source=x&fbclid=1"))
-        assertEquals("https://duckduckgo.com/?q=fast+browser",Policy.address("fast browser"))
+        assertEquals("https://www.google.com/search?q=fast+browser",Policy.address("fast browser"))
         assertEquals("https://example.org/x",Policy.shared("Video https://example.org/x."))
     }
     @Test fun noActiveLocalOrCredentialLinks() {

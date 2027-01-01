@@ -6,10 +6,39 @@ import java.net.URLEncoder
 enum class Mode { NORMAL, PRIVATE, PROXY }
 data class Link(val title: String, val url: String)
 data class Media(val url: String, val ext: String, val detail: String = "") {
+    val savable get() = ext != "mpd"
     val list get() = ext in setOf("m3u8", "mpd")
     val audio get() = ext in setOf("m4a","mp3","ogg","wav","opus","aac")
 }
 object Policy {
+    const val google = "https://www.google.com/"
+    const val youtube = "https://m.youtube.com/"
+    fun search(s: String): String = google + "search?q=" + URLEncoder.encode(s.trim(),"UTF-8")
+    fun isYouTube(host: String?) = host != null && (host=="youtu.be" || host=="youtube.com" || host.endsWith(".youtube.com"))
+    fun playbackHost(h: String?) = h != null && (h=="googlevideo.com" || h.endsWith(".googlevideo.com"))
+    fun youtubeImage(h: String?) = h != null && (h=="i.ytimg.com" || h=="i1.ytimg.com" || h=="yt3.ggpht.com")
+    private val segment = Regex("""/(?:init|chunk|seg(?:ment)?|frag(?:ment)?|part|slice)[-_.]?\d*\.([a-z0-9]+)$""")
+    private val partialFields = setOf("range","bytestart","byteend","startbyte","endbyte","sq")
+    private val downloadHints = listOf("filename","file","download","name")
+    fun videoPage(s: String): Boolean {
+        val u = s.toHttpUrlOrNull() ?: return false
+        return isYouTube(u.host) && (u.host=="youtu.be" || u.encodedPath=="/watch" ||
+            u.encodedPath.startsWith("/shorts/") || u.encodedPath.startsWith("/embed/"))
+    }
+    fun mobileLink(input:String):String? {
+        val u = input.toHttpUrlOrNull() ?: return null
+        if (!u.isHttps || u.username.isNotEmpty() || u.password.isNotEmpty()) return null
+        return when {
+            u.host == "youtu.be" -> {
+                val id = u.pathSegments.first().takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) } ?: return null
+                u.newBuilder().host("m.youtube.com").encodedPath("/watch").setQueryParameter("v", id).build().toString()
+            }
+            u.host in setOf("youtube.com","www.youtube.com") &&
+                (u.encodedPath == "/" || videoPage(input) || u.encodedPath == "/results") ->
+                    u.newBuilder().host("m.youtube.com").build().toString()
+            else -> null
+        }
+    }
     private val scheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
     private val server = Regex("""^([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+]):([0-9]{1,5})$""")
     private val types = mapOf("video/mp4" to "mp4", "video/webm" to "webm", "video/quicktime" to "mov",
@@ -32,7 +61,7 @@ object Policy {
             s.startsWith("https://", true) -> s
             scheme.containsMatchIn(s) && !server.matches(s.substringBefore('/')) -> return null
             '.' in s && s.none(Char::isWhitespace) -> "https://$s"
-            else -> return "https://duckduckgo.com/?q=" + URLEncoder.encode(s, "UTF-8")
+            else -> return search(s)
         }
         val link = https(u)?.toHttpUrlOrNull() ?: return null
         if (link.query == null || media(link.toString()) != null ||
@@ -52,15 +81,31 @@ object Policy {
         val endpoint = "http://" + text.trim()
         return endpoint.takeIf { endpoint.toHttpUrlOrNull() != null }
     }
+    fun pathLooksLikeMedia(segment:String?):Boolean =
+        segment?.substringAfterLast('.', "")?.lowercase() in formats
+    fun typeHint(path: String, query:String?, dest:String?, accept:String?):String? {
+        if (pathLooksLikeMedia(path)) return ""
+        if (query != null && (query.contains("mime=",true) || query.contains("filename=",true) ||
+                query.contains(".mp4",true) || query.contains("m3u8",true))) return ""
+        if (dest=="video" || dest=="audio") {
+            val mime = accept?.substringBefore(',')?.substringBefore(';')?.trim()?.lowercase()
+            return mime?.takeIf { it in types }
+        }
+        return null
+    }
     fun media(s: String, mime: String = "", detail: String = ""): Media? {
         val u = https(s)?.toHttpUrlOrNull() ?: return null
-        if (u.host == "googlevideo.com" || u.host.endsWith(".googlevideo.com")) return null
-        if (u.queryParameterNames.any { it.lowercase() in setOf("range", "bytestart", "byteend","startbyte","endbyte") }) return null
+        if (playbackHost(u.host)) return null
+        if (u.queryParameterNames.any { it.lowercase() in partialFields }) return null
         val path = u.encodedPath.lowercase()
+        if (path.endsWith(".m4s") || path.endsWith(".ts") || segment.containsMatchIn(path)) return null
         val ext = path.substringAfterLast('.', "").takeIf { it in formats }
-            ?: types[mime.substringBefore(';').trim().lowercase()] ?: return null
-        if (ext !in listOf("m3u8","mpd") &&
-            Regex("""/(?:init|chunk|seg(?:ment)?|frag(?:ment)?)[-_.]?\d*\.([a-z0-9]+)$""").containsMatchIn(path)) return null
+            ?: types[mime.substringBefore(';').trim().lowercase()]
+            ?: types[u.queryParameter("mime")?.lowercase()]
+            ?: types[u.queryParameter("type")?.lowercase()]
+            ?: downloadHints.firstNotNullOfOrNull { key ->
+                u.queryParameter(key)?.substringAfterLast('.', "")?.lowercase()?.takeIf { it in formats }
+            } ?: return null
         return Media(u.newBuilder().fragment(null).build().toString(), ext, detail)
     }
     fun fileName(title: String): String =

@@ -15,9 +15,10 @@ import androidx.compose.runtime.*
 import androidx.core.view.*
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.*
-import kotlinx.coroutines.*
+import java.util.concurrent.ConcurrentHashMap
+import java.util.Locale
 import org.json.JSONArray
-import org.json.JSONTokener
+import kotlinx.coroutines.*
 import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : BrowserActivity()
@@ -31,19 +32,40 @@ class Page(val view: WebView) {
     var title by mutableStateOf("")
     var progress by mutableIntStateOf(0)
     var failure by mutableStateOf(false)
+    var hasPlayer by mutableStateOf(false)
+    var scanning by mutableStateOf(false)
+    var scanId=0
+    var startScript: ScriptHandler?=null
+    var startHost=""
+    var injected=false
+    val seen=ConcurrentHashMap.newKeySet<String>()
     var desktop by mutableStateOf(false)
     val media = mutableStateListOf<Media>()
     val hits = AtomicInteger()
+    var displayedHits by mutableIntStateOf(0)
+    private val counting = java.util.concurrent.atomic.AtomicBoolean()
+    fun blocked() {
+        hits.incrementAndGet()
+        if (counting.compareAndSet(false,true)) {
+            view.postDelayed({
+                counting.set(false)
+                displayedHits=hits.get()
+            },600)
+        }
+    }
     @Volatile var origin = ""
-    @Volatile var filtering = true
+    var filtering by mutableStateOf(true)
+    @Volatile var networkShield = true
     fun add(item: Media) {
         val index = media.indexOfFirst { it.url == item.url }
         if (index >= 0) {
-            if (item.detail.isNotEmpty()) media[index] = item
+            if (item.detail.isNotEmpty() && media[index]!=item) media[index] = item
         } else if (media.size < 24) media.add(item)
+        else if (item.detail.startsWith("Playing")) media[media.lastIndex]=item
     }
     fun destroy() {
         (view.parent as? ViewGroup)?.removeView(view)
+        startScript?.remove()
         view.stopLoading()
         view.destroy()
     }
@@ -72,6 +94,8 @@ open class BrowserActivity : ComponentActivity() {
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var resumed = false
     private var launchUrl: String? = null
+    val canSave get() = mode != Mode.PRIVATE
+    val proxyServer get() = if(proxy) intent.getStringExtra("server").orEmpty().trim() else ""
     val normal get() = mode == Mode.NORMAL
     val proxy get() = mode == Mode.PROXY
 
@@ -112,13 +136,14 @@ open class BrowserActivity : ComponentActivity() {
         if (!normal || !prefs.contains("dials")) dials.addAll(listOf(
             Link("YouTube","https://m.youtube.com/"),Link("Instagram","https://www.instagram.com/"),
             Link("Facebook","https://m.facebook.com/"),Link("X","https://x.com/"),
-            Link("Pinterest","https://www.pinterest.com/"), Link("Reddit","https://www.reddit.com/")))
-        if (normal) Transfers.restore(this)
-        if (normal && intent.action == "app.secure.browser.DOWNLOADS") panel=Panel.DOWNLOADS
+            Link("Pinterest","https://www.pinterest.com/"), Link("Reddit","https://www.reddit.com/"),
+            Link("Google",Policy.google)))
+        if (canSave) Transfers.restore(this)
+        if (canSave && intent.action == "app.secure.browser.DOWNLOADS") panel=Panel.DOWNLOADS
         setContent { SecureBrowser(this) }
         launchUrl = when {
             normal -> readLink(intent)
-            proxy -> intent.getStringExtra("page")?.let(Policy::https)
+            proxy -> intent.getStringExtra("page")?.let(Policy::https) ?: if (intent.action==null) Policy.google else null
             else -> null
         }
         lifecycleScope.launch {
@@ -139,7 +164,7 @@ open class BrowserActivity : ComponentActivity() {
                         activate()
                     }
                     Mode.PROXY -> {
-                        val endpoint = Policy.proxy(intent.getStringExtra("server").orEmpty())
+                        val endpoint = Policy.proxy(proxyServer)
                         if (endpoint == null || !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
                             problem = "Proxy mode unavailable. No page was opened."
                             return@launch
@@ -197,6 +222,12 @@ open class BrowserActivity : ComponentActivity() {
         cb?.onCustomViewHidden()
         WindowCompat.getInsetsController(window,window.decorView).show(WindowInsetsCompat.Type.systemBars())
     }
+    fun normalGoogle() {
+        if (normal) { go(Policy.google,true); return }
+        startActivity(Intent(this,MainActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .setData(Uri.parse(Policy.google)).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        finish()
+    }
     fun openProxy(url: String = "") {
         pendingProxy = url
         panel = Panel.PROXY
@@ -205,7 +236,11 @@ open class BrowserActivity : ComponentActivity() {
         panel = null
         if (page === current) return
         exitVideo()
-        current?.view?.onPause()
+        // A hidden video should not compete with the active player for the decoder.
+        current?.view?.apply {
+            evaluateJavascript("document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused)e.pause()})",null)
+            onPause()
+        }
         current = page
         if (resumed) page?.view?.onResume()
     }
@@ -217,29 +252,70 @@ open class BrowserActivity : ComponentActivity() {
     }
     fun go(text: String, new: Boolean = false) {
         if (!ready) return
-        val url = Policy.address(text) ?: return say("Enter an HTTPS address or search term")
+        val requested = Policy.address(text) ?: return say("Enter an HTTPS address or search term")
+        val url = if(new || current?.desktop!=true) Policy.mobileLink(requested) ?: requested else requested
         val p = if (new || current == null) {
             if (pages.size >= 10) { panel = Panel.TABS; return say("Close a tab to free memory") }
             makePage().also { pages.add(it); select(it) }
         } else current!!
         panel = null
+        prepare(p,url)
         begin(p, url)
         p.view.loadUrl(url)
     }
+    private fun enabled(host:String):Boolean = if (normal)
+        !prefs.getBoolean("allow.$host",false) else temporaryAllow[host]!=true
+
+    private fun prepare(p:Page,url:String) {
+        val host=Uri.parse(url).host?.lowercase(Locale.ROOT) ?: return
+        val shield=enabled(host)
+        val yt=Policy.isYouTube(host)
+        p.view.settings.mediaPlaybackRequiresUserGesture=!yt
+        if (p.startHost==host && shield==(p.startScript!=null)) return
+        p.startScript?.remove()
+        p.startHost=host
+        p.startScript=null
+        if (shield) runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                p.startScript=WebViewCompat.addDocumentStartJavaScript(p.view,Shields.css(host),setOf("https://$host"))
+            }
+        }
+    }
+    private fun resetSources(p:Page,url:String) {
+        p.origin=url
+        p.scanId++
+        p.scanning=false
+        p.hasPlayer=false
+        p.media.clear()
+        p.seen.clear()
+        if (canSave) Policy.media(url)?.let(p::add)
+    }
     private fun begin(p: Page, url: String) {
-        p.origin = url
+        val host=Uri.parse(url).host.orEmpty().lowercase(Locale.ROOT)
         p.url = url
         p.title = ""
         p.failure = false
-        p.media.clear()
-        p.filtering = prefs.getBoolean("shield",true) && !prefs.getBoolean("allow." + Uri.parse(url).host,false)
-        if (normal) Policy.media(url)?.let(p::add)
+        p.injected=false
+        p.filtering = enabled(host)
+        p.networkShield=p.filtering
+        resetSources(p,url)
+    }
+    private fun decorate(p:Page,url:String) {
+        if (p.injected || !p.filtering || p.failure || p.origin!=url) return
+        val host=Uri.parse(url).host?.lowercase(Locale.ROOT) ?: return
+        p.injected=true
+        p.view.evaluateJavascript(Shields.css(host),null)
+        // Keep the big generic stylesheet off video playback and Google search pages.
+        if (!Policy.isYouTube(host) && host!="www.google.com" && !Policy.pathLooksLikeMedia(Uri.parse(url).lastPathSegment)
+            && Shields.genericScript.isNotEmpty()) p.view.evaluateJavascript(Shields.genericScript,null)
     }
     fun toggleSite(p: Page) {
         val host = Uri.parse(p.url).host ?: return
         if (normal) prefs.edit().putBoolean("allow.$host",p.filtering).apply()
         p.filtering = !p.filtering
         if (!normal) temporaryAllow[host] = !p.filtering
+        p.networkShield=p.filtering
+        prepare(p,p.url)
         panel = null
         p.view.reload()
     }
@@ -254,21 +330,25 @@ open class BrowserActivity : ComponentActivity() {
         settings.loadWithOverviewMode = p.desktop
         p.view.reload()
     }
-    fun scan(p: Page) {
-        if (!normal || p.url.isBlank()) return
+    fun showMedia(p:Page) {
+        if (!canSave) return
+        panel=Panel.MEDIA
+        scan(p,true)
+    }
+    fun scan(p: Page, explicit:Boolean=false) {
+        if (!canSave || p.url.isBlank() || !pages.contains(p)) return
         val at = p.origin
-        // One snapshot on navigation or explicit tap. No JS-to-Android bridge.
-        p.view.evaluateJavascript("""Array.from(document.querySelectorAll('video,audio,video source,audio source'))
-          .slice(0,20).map(e=>[String(e.currentSrc||e.src||'').slice(0,16385),
-            e.type||'',e.videoWidth||0,e.videoHeight||0])""") { raw ->
-            if (at != p.origin || !pages.contains(p)) return@evaluateJavascript
-            runCatching {
-                val a = JSONTokener(raw).nextValue() as JSONArray
-                for (i in 0 until a.length()) {
-                    val row = a.getJSONArray(i)
-                    val detail = if (row.optInt(2)>0) row.optInt(2).toString()+" × "+row.optInt(3) else ""
-                    Policy.media(row.getString(0), row.optString(1),detail)?.let(p::add)
-                }
+        val id=++p.scanId
+        p.scanning=explicit
+        if (explicit) {
+            p.view.postDelayed({ if (p.scanId==id) p.scanning=false },1800)
+        }
+        p.view.evaluateJavascript(Discovery.snapshot) { raw ->
+            if (at!=p.origin || id!=p.scanId || !pages.contains(p)) return@evaluateJavascript
+            p.scanning=false
+            runCatching { Discovery.decode(raw) }.onSuccess {
+                p.hasPlayer=it.hasPlayer
+                it.files.forEach(p::add)
             }
         }
     }
@@ -276,6 +356,9 @@ open class BrowserActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun makePage(): Page {
         val w = WebView(this)
+        w.setBackgroundColor(0xff0a0e14.toInt())
+        w.overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        w.isVerticalScrollBarEnabled=false
         profile?.let { WebViewCompat.setProfile(w,it) }
         val p = Page(w)
         w.settings.apply {
@@ -298,8 +381,12 @@ open class BrowserActivity : ComponentActivity() {
         cookies.setAcceptThirdPartyCookies(w,false)
         w.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+            override fun onCreateWindow(view: WebView,dialog:Boolean,userGesture:Boolean,result:Message):Boolean {
+                if (p.filtering) p.blocked()
+                return false
+            }
             override fun onReceivedTitle(view: WebView, title: String?) { p.title = title.orEmpty().take(140) }
-            override fun onProgressChanged(view: WebView, value: Int) { p.progress = value }
+            override fun onProgressChanged(view: WebView, value: Int) { if(value==100 || value<5 || value>=p.progress+5) p.progress = value }
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
                 if (full != null || current !== p) { callback.onCustomViewHidden(); return }
                 customCallback = callback
@@ -318,23 +405,35 @@ open class BrowserActivity : ComponentActivity() {
                     Policy.address(s)?.let(view::loadUrl)
                     return true
                 }
-                return Policy.https(s) == null
+                if (!request.isForMainFrame && request.url.scheme in listOf("blob","data","about")) return false
+                if (Policy.https(s)==null) return true
+                if (p.filtering && Shields.knownAd(request.url.host.orEmpty(),request.url.encodedPath.orEmpty())) {
+                    p.blocked()
+                    return true
+                }
+                if (request.isForMainFrame) {
+                    if (!p.desktop && request.method=="GET" && request.hasGesture()) {
+                        Policy.mobileLink(s)?.let { prepare(p,it); view.loadUrl(it); return true }
+                    }
+                    prepare(p,s)
+                }
+                return false
             }
             override fun onPageStarted(view: WebView,url: String,icon: Bitmap?) {
                 begin(p,url)
-                if (!normal) p.filtering = temporaryAllow[Uri.parse(url).host] != true
+                if (p.startHost != Uri.parse(url).host) prepare(p,url)
             }
             override fun doUpdateVisitedHistory(v: WebView,url: String,reload: Boolean) {
                 if (p.url != url && Policy.https(url)!=null) {
-                    p.origin = url
+                    if (p.origin.substringBefore('#') != url.substringBefore('#')) resetSources(p,url)
                     p.url = url
-                    p.media.clear()
                 }
             }
+            override fun onPageCommitVisible(view:WebView,url:String) { decorate(p,url) }
             override fun onPageFinished(view: WebView,url: String) {
                 if (p.failure || url != view.url || Policy.https(url)==null) return
-                if (p.filtering) view.evaluateJavascript(Shields.css(Uri.parse(url).host.orEmpty()),null)
-                scan(p)
+                decorate(p,url)
+                if (current===p && !Policy.isYouTube(Uri.parse(url).host)) scan(p)
                 if (normal && prefs.getBoolean("historyOn",false) && Policy.media(url)==null) {
                     history.removeAll { it.url == url }
                     history.add(0,Link(p.title.ifEmpty { Uri.parse(url).host.orEmpty() },url))
@@ -344,20 +443,24 @@ open class BrowserActivity : ComponentActivity() {
             }
             override fun shouldInterceptRequest(view: WebView,r: WebResourceRequest): WebResourceResponse? {
                 val at = p.origin
-                if (p.filtering && Shields.blocks(r, at)) {
-                    p.hits.incrementAndGet()
+                val u=r.url
+                if (u.scheme!="https") return null
+                if (Policy.playbackHost(u.host) || Policy.youtubeImage(u.host)) return null
+                if (p.networkShield && Shields.blocks(r, at)) {
+                    p.blocked()
                     return WebResourceResponse("text/plain","utf-8",204,"No Content",emptyMap(),null)
                 }
-                if (normal && r.method == "GET" && r.url.scheme == "https" &&
-                    r.url.lastPathSegment?.substringAfterLast('.')?.lowercase() in setOf("mp4","mov","webm","mkv","m3u8","mpd","m4a","mp3","m4v","ogg","aac")) {
-                    Policy.media(r.url.toString())?.let { m ->
-                        view.post { if (at == p.origin && pages.contains(p)) p.add(m) }
-                    }
+                if (!canSave || r.method!="GET" || p.seen.size>=64) return null
+                val hint=Policy.typeHint(u.encodedPath.orEmpty(),u.encodedQuery,
+                    r.requestHeaders["Sec-Fetch-Dest"],r.requestHeaders["Accept"]) ?: return null
+                val raw=u.toString()
+                if (raw.length<=16384 && p.seen.add(raw)) Policy.media(raw,hint)?.let { m ->
+                    view.post { if (at==p.origin && pages.contains(p)) p.add(m) }
                 }
                 return null
             }
             override fun onReceivedError(view: WebView,r: WebResourceRequest,e: WebResourceError) {
-                if (r.isForMainFrame) { p.failure = true; p.progress = 100 }
+                if (r.isForMainFrame && p.origin==r.url.toString()) { p.failure = true; p.progress = 100 }
             }
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 close(p)
@@ -367,10 +470,10 @@ open class BrowserActivity : ComponentActivity() {
         }
         w.setDownloadListener { url,_,_,mime,_ ->
             val m = Policy.media(url,mime.orEmpty())
-            if (m != null && normal && p === current) {
+            if (m != null && canSave && p === current) {
                 p.add(m)
                 panel = Panel.MEDIA
-            } else say("Only direct media in normal tabs can be saved")
+            } else say("No direct media file in this tab")
         }
         return p
     }

@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <application android:name=".SecureApp" android:theme="@style/SecureTheme"
+    <application android:hardwareAccelerated="true" android:name=".SecureApp" android:theme="@style/SecureTheme"
         android:allowBackup="false" android:usesCleartextTraffic="false"
         android:icon="@mipmap/ic_launcher" android:label="@string/app_name" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:launchMode="singleTop"
@@ -31,6 +31,7 @@
         <activity android:name=".PrivateActivity" android:process=":private" android:exported="false"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden"
             android:windowSoftInputMode="adjustResize"/>
+        <service android:name=".ProxyTransferService" android:process=":proxy" android:foregroundServiceType="dataSync" android:exported="false"/>
         <service android:name=".TransferService" android:foregroundServiceType="dataSync" android:exported="false"/>
     </application>
 </manifest>

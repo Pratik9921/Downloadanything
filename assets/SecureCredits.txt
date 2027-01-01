@@ -1,4 +1,4 @@
-Secure browser 8.0 preview. The old 7.2 app is outside this Gradle build.
+Secure browser 8.1 preview. The old 7.2 app is outside this Gradle build.
 
 Network filtering uses Brave adblock-rust 0.14.0 (MPL 2.0).
 https://github.com/brave/adblock-rust

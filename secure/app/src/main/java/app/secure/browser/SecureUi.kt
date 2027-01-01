@@ -16,6 +16,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.*
+import kotlin.math.roundToInt
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
@@ -113,7 +117,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
         fun hideDrawer() { scope.launch { drawer.close() } }
         fun showDrawer() { focus.clearFocus(); keyboard?.hide(); scope.launch { drawer.open() } }
         Surface(modifier=Modifier.fillMaxSize(),color=Ink,contentColor=White) {
-            ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=full==null && a.ready,
+            ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=full==null && a.ready && (page==null || drawer.isOpen),
                 drawerContent={
                     ModalDrawerSheet(drawerContainerColor=Surface1, modifier=Modifier.width(310.dp)) {
                         SideMenu(a,::hideDrawer)
@@ -128,8 +132,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
                                 verticalAlignment=Alignment.CenterVertically) {
                                 Glyph(Icons.Rounded.Menu,"Menu",action=::showDrawer)
                                 Box(Modifier.weight(1f)) { key(page) { Search(a,page) } }
-                                Glyph(if (page.filtering) Icons.Rounded.VerifiedUser else Icons.Rounded.Shield,
-                                    "Site protection",if(page.filtering) accent else Silver) { a.panel=Panel.SHIELD }
+                                ShieldButton(a,page)
                             }
                             if (!a.normal) ModeLabel(a)
                             if (page.progress in 1..99) LinearProgressIndicator(progress={page.progress/100f},
@@ -142,15 +145,10 @@ val BrowserActivity.hue: Color get() = when(mode) {
                                     }, modifier=Modifier.fillMaxSize())
                                 }
                                 if (page.failure) Failure(a,page)
-                                if (a.normal && page.media.isNotEmpty()) {
-                                    ExtendedFloatingActionButton(text={Text("Save · "+page.media.size,fontWeight=FontWeight.Bold)},
-                                        icon={Icon(Icons.Rounded.FileDownload,null)},containerColor=Mint,contentColor=Ink,
-                                        onClick={ a.scan(page); a.panel=Panel.MEDIA },
-                                        modifier=Modifier.align(Alignment.BottomEnd).padding(16.dp))
-                                }
+                                if (a.canSave && !page.failure) key(page) { DownloadArrow(a,page) }
                             }
                         }
-                        if (a.normal) Transfers.active?.let { job ->
+                        if (a.canSave) Transfers.active?.let { job ->
                             Row(Modifier.fillMaxWidth().background(Surface2).clickable { a.panel=Panel.DOWNLOADS }
                                 .padding(14.dp,10.dp),verticalAlignment=Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.Downloading,null,tint=Mint)
@@ -185,6 +183,18 @@ val BrowserActivity.hue: Color get() = when(mode) {
     }
 }
 
+@Composable private fun ShieldButton(a:BrowserActivity,p:Page) {
+    Box(Modifier.size(48.dp),contentAlignment=Alignment.Center) {
+        Glyph(if(p.filtering) Icons.Rounded.VerifiedUser else Icons.Rounded.Shield,
+            "Site protection",if(p.filtering) accent else Silver) { a.panel=Panel.SHIELD }
+        if (p.filtering && p.displayedHits>0) Text(
+            if (p.displayedHits>99) "99+" else p.displayedHits.toString(),
+            fontSize=10.sp, lineHeight=12.sp,fontWeight=FontWeight.Bold,color=Ink,
+            modifier=Modifier.align(Alignment.BottomEnd).padding(bottom=3.dp,end=2.dp)
+                .clip(CircleShape).background(accent).padding(horizontal=4.dp,vertical=1.dp))
+    }
+}
+
 @Composable private fun NavBar(a: BrowserActivity,p: Page?,menu:()->Unit) {
     Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal=8.dp),horizontalArrangement=Arrangement.SpaceBetween,
         verticalAlignment=Alignment.CenterVertically) {
@@ -197,7 +207,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
         else Glyph(Icons.Rounded.Refresh,"Reload") { p.view.reload() }
         Box(Modifier.size(46.dp).clip(CircleShape).background(accent.copy(.14f)),contentAlignment=Alignment.Center) {
             if (p==null) Glyph(Icons.Rounded.Home,"Home",accent) { a.select(null) }
-            else if (a.normal) Glyph(Icons.Rounded.FileDownload,"Find media",accent) { a.scan(p); a.panel=Panel.MEDIA }
+            else if (a.canSave) Glyph(Icons.Rounded.FileDownload,"Find media",accent) { a.showMedia(p) }
             else Glyph(Icons.Rounded.Home,"Start page",accent) { a.select(null) }
         }
         IconButton(onClick={a.panel=Panel.TABS}) {
@@ -218,7 +228,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
     val requester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val isHome = p==null
-    val placeholder = if (isHome) "Search or enter address" else Uri.parse(p?.url).host.orEmpty()
+    val placeholder = if (isHome) "Search Google or enter URL" else Uri.parse(p?.url).host.orEmpty()
     Row(Modifier.fillMaxWidth().height(if(isHome) 60.dp else 45.dp).clip(RoundedCornerShape(18.dp))
         .background(if (isHome) Surface2 else Surface1)
         .border(1.dp,if(edit) accent else Line, RoundedCornerShape(18.dp))
@@ -309,7 +319,8 @@ val BrowserActivity.hue: Color get() = when(mode) {
                         ).padding(vertical=5.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                             Box(Modifier.size(53.dp).clip(RoundedCornerShape(17.dp)).background(Surface1)
                                 .border(1.dp,Line, RoundedCornerShape(17.dp)),contentAlignment=Alignment.Center) {
-                                if (original==0) Box(Modifier.size(31.dp,22.dp).clip(RoundedCornerShape(7.dp))
+                                if (link?.url==Policy.google) Text("G",color=Color(0xff74a9ff),fontSize=28.sp,fontWeight=FontWeight.Bold)
+                                else if (original==0) Box(Modifier.size(31.dp,22.dp).clip(RoundedCornerShape(7.dp))
                                     .background(Color(0xFFFF3348)),contentAlignment=Alignment.Center) {
                                     Icon(Icons.Rounded.PlayArrow,null,modifier=Modifier.size(19.dp),tint=White)
                                 } else Icon(if(link==null) Icons.Rounded.Add else dialIcons.getOrNull(original) ?: Icons.Rounded.Language,
@@ -342,7 +353,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
                 Entry(Icons.Rounded.DataUsage,"Status saver","WhatsApp & Business") { a.panel=Panel.STATUS }
             }
         } else {
-            Text(if (a.proxy) "Web pages use your configured proxy. It is not a VPN. Downloads are disabled in this window."
+            Text(if (a.proxy) "Google Search, sites and media downloads use your configured proxy in this window."
             else "Separate session. Close with × to end it. Your network and the sites you visit can still see your activity.",
                 color=Silver,fontSize=14.sp,lineHeight=21.sp)
         }
@@ -357,10 +368,12 @@ val BrowserActivity.hue: Color get() = when(mode) {
             Glyph(Icons.Rounded.Close,"Close menu",Silver,close)
         }
         Entry(Icons.Rounded.Home,"Start page") { close(); a.select(null) }
+        Entry(Icons.Rounded.Search,"Google Search") { close(); a.go(Policy.google,true) }
         Entry(Icons.Rounded.SmartDisplay,"YouTube") { close(); a.go("https://m.youtube.com/",true) }
+        if (a.proxy) Entry(Icons.Rounded.Public,"Google in normal tab","Leave proxy mode") { close();a.normalGoogle() }
+        if (a.canSave) Entry(Icons.Rounded.FileDownload,"Downloads") { close(); a.panel=Panel.DOWNLOADS }
         Entry(Icons.Rounded.Tab,"Open tabs") { close(); a.panel=Panel.TABS }
         if (a.normal) {
-            Entry(Icons.Rounded.FileDownload,"Downloads") { close(); a.panel=Panel.DOWNLOADS }
             Entry(Icons.Rounded.DataUsage,"Status saver") { close(); a.panel=Panel.STATUS }
             Entry(Icons.Rounded.Bookmarks,"Bookmarks") { close(); a.panel=Panel.SAVED }
             Entry(Icons.Rounded.History,"History") { close(); a.panel=Panel.HISTORY }
@@ -380,7 +393,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
         Entry(Icons.Rounded.VerifiedUser,"Site shield") { close(); a.panel=Panel.SHIELD }
         Entry(Icons.Rounded.Tune,"Privacy settings") { close(); a.panel=Panel.PRIVACY }
         if (!a.normal) Entry(Icons.Rounded.Close,"End session") { a.finish() }
-        Text("Secure   /   8.0 preview",Modifier.padding(12.dp),color=Silver,fontSize=13.sp)
+        Text("Secure   /   8.1 preview",Modifier.padding(12.dp),color=Silver,fontSize=13.sp)
     }
 }
 @Composable private fun Failure(a: BrowserActivity,p: Page) {
@@ -392,5 +405,36 @@ val BrowserActivity.hue: Color get() = when(mode) {
             color=Silver,modifier=Modifier.padding(vertical=14.dp))
         Action("Try again",Icons.Rounded.Refresh) { p.failure=false; p.view.reload() }
         if (a.normal) TextButton(onClick={a.openProxy(p.url)}) { Text("Open in proxy tab") }
+        if (a.proxy) TextButton(onClick={a.normalGoogle()}) { Text("Open Google in a normal tab") }
+    }
+}
+
+
+/** A fixed touch target remains available even when a lazy player has no file yet. */
+@Composable private fun DownloadArrow(a:BrowserActivity,p:Page) {
+    val count=p.media.count { it.savable }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val range=(constraints.maxHeight-with(LocalDensity.current){76.dp.roundToPx()}).coerceAtLeast(1)
+        var fraction by remember { mutableFloatStateOf(.72f) }
+        Box(Modifier.align(Alignment.TopEnd)
+            .offset { IntOffset(0, 10.dp.roundToPx()+(fraction*range).roundToInt()) }
+            .padding(end=11.dp)
+            .size(50.dp)
+            .pointerInput(range) {
+                detectVerticalDragGestures { change, delta ->
+                    change.consume()
+                    fraction=(fraction+delta/range).coerceIn(0f,1f)
+                }
+            }
+            .semantics { contentDescription=if(count>0)"Download media, $count available" else "Check for downloadable video" }
+            .shadow(8.dp,CircleShape).clip(CircleShape)
+            .background(Brush.verticalGradient(listOf(Color(0xFFFF4855),Color(0xFFDB132E))))
+            .border(1.dp,Color.White.copy(.55f),CircleShape)
+            .clickable(role=Role.Button,onClick={a.showMedia(p)}),
+            contentAlignment=Alignment.Center) {
+            Icon(Icons.Rounded.FileDownload,null,tint=White,modifier=Modifier.size(28.dp))
+            if (count>0) Box(Modifier.align(Alignment.TopEnd).padding(top=6.dp,end=6.dp)
+                .size(10.dp).clip(CircleShape).background(Mint).border(1.dp,White,CircleShape))
+        }
     }
 }
