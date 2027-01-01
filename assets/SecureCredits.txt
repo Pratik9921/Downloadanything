@@ -1,0 +1,17 @@
+Secure browser 8.0 preview. The old 7.2 app is outside this Gradle build.
+
+Network filtering uses Brave adblock-rust 0.14.0 (MPL 2.0).
+https://github.com/brave/adblock-rust
+
+Rule subsets from EasyList and EasyPrivacy (GPLv3 / CC BY-SA 3.0), uBlock Origin uAssets (GPLv3) and Peter Lowe's server list. See Credits.txt and the original lists in the project.
+https://easylist.to/
+https://github.com/uBlockOrigin/uAssets
+https://pgl.yoyo.org/adservers/
+
+MP3 uses dynamically linked LAME (LGPL) via JNA 5.17.0. See LAME-LICENSE.txt and JNA-license.txt. The script extracts only libmp3lame.so from io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1. Replacing and debugging this library is permitted.
+https://sourceforge.net/projects/lame/files/lame/
+
+AndroidX, Compose and OkHttp use the Apache License 2.0. Cargo.lock and the Gradle build specify dependencies.
+
+Source and build instructions
+https://github.com/Pratik9921/Downloadanything/tree/v8.0-video-browser/secure

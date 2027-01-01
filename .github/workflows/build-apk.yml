@@ -1,110 +1,69 @@
-name: Build LocalClip APK
-
+name: Build Secure APK
 on:
   push:
-    branches:
-      - v7.2-youtube-fix-snaptube-arrow
+    branches: [v8.0-video-browser]
+    paths: ['secure/**', 'assets/**', '.github/workflows/build-apk.yml']
   workflow_dispatch:
-
 permissions:
-  contents: write
-
+  contents: read
+concurrency:
+  group: secure-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
-
-      - uses: actions/cache@v4
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          path: .cache
-          key: localclip-cache-${{ hashFiles('tools/SHA256SUMS') }}
-
-      - name: Install build tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3 curl zip unzip binutils
-
-      - name: Prefetch verified build inputs
+          gradle-version: '8.10.2'
+      - name: Install Android and Rust targets
         run: |
-          python3 - <<'EOF'
-          import hashlib, json, subprocess
-          from pathlib import Path
-
-          cache = Path('.cache')
-          cache.mkdir(exist_ok=True)
-          google_mc = 'https://maven-central.storage-download.googleapis.com/maven2/'
-          maven = 'https://repo.maven.apache.org/maven2/'
-          google_dl = 'https://dl.google.com/android/repository/'
-          mc_paths = {
-              'library.aar': 'io/github/junkfood02/youtubedl-android/library/0.18.1/library-0.18.1.aar',
-              'ff.aar': 'io/github/junkfood02/youtubedl-android/ffmpeg/0.18.1/ffmpeg-0.18.1.aar',
-              'jna.aar': 'net/java/dev/jna/jna/5.17.0/jna-5.17.0.aar',
-              'ecj.jar': 'org/eclipse/jdt/ecj/3.36.0/ecj-3.36.0.jar',
-          }
-          packages = {'video.zip': 'yt-dlp/2026.12.12', 'ejs.zip': 'yt-dlp-ejs/0.9.0'}
-
-          for line in Path('tools/SHA256SUMS').read_text().splitlines():
-              digest, name = line.split()
-              f = cache / name
-              if f.exists() and hashlib.sha256(f.read_bytes()).hexdigest() == digest:
-                  continue
-              if name in packages:
-                  data = json.loads(subprocess.check_output(['curl', '-fsSL', '--retry', '2', 'https://pypi.org/pypi/' + packages[name] + '/json']))
-                  urls = [next(v['url'] for v in data['urls'] if v['digests']['sha256'] == digest)]
-              elif name in mc_paths:
-                  urls = [maven + mc_paths[name], google_mc + mc_paths[name]]
-              else:
-                  urls = [google_dl + name]
-              for u in urls:
-                  r = subprocess.run(['curl', '-fSL', '--retry', '2', u, '-o', str(f) + '.part'])
-                  if r.returncode == 0 and hashlib.sha256((cache / (name + '.part')).read_bytes()).hexdigest() == digest:
-                      (cache / (name + '.part')).replace(f)
-                      break
-              else:
-                  raise SystemExit(f'Failed to download {name}')
-          EOF
-
-      - name: Build and verify APK
-        run: bash build.sh
-
-      - name: Record checksum
-        id: meta
-        run: echo "sha256=$(sha256sum dist/LocalClip.apk | awk '{print $1}')" >> "$GITHUB_OUTPUT"
-
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724"
+          rustup toolchain install 1.90.0 --profile minimal --target aarch64-linux-android,armv7-linux-androideabi
+          rustup override set 1.90.0
+      - name: Compile filter data and native libraries
+        working-directory: secure
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
+          bash scripts/shields.sh
+          bash scripts/audio.sh
+      - name: Unit tests
+        working-directory: secure
+        run: gradle :app:testReleaseUnitTest
+      - name: Assemble and verify
+        working-directory: secure
+        env:
+          KEY_B64: ${{ secrets.SECURE_KEYSTORE_BASE64 }}
+          SECURE_ALIAS: ${{ secrets.SECURE_ALIAS }}
+          SECURE_STORE_PASS: ${{ secrets.SECURE_STORE_PASS }}
+          SECURE_KEY_PASS: ${{ secrets.SECURE_KEY_PASS }}
+        run: |
+          if [[ -n "$KEY_B64" ]]; then
+            export SECURE_KEYSTORE="$RUNNER_TEMP/secure.p12"
+            umask 077
+            trap 'rm -f "$SECURE_KEYSTORE"' EXIT
+            printf '%s' "$KEY_B64" | base64 -d > "$SECURE_KEYSTORE"
+          else
+            echo "::warning::Preview signature only. CI uploads use a temporary signing key."
+          fi
+          unset KEY_B64
+          gradle :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk Secure-8.0-preview.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Secure-8.0-preview.apk
+          sha256sum Secure-8.0-preview.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: LocalClip-7.2-apk
-          path: dist/LocalClip.apk
+          name: Secure-8.0-preview
+          path: |
+            secure/Secure-8.0-preview.apk
+            secure/SHA256SUMS
+          if-no-files-found: error
           retention-days: 30
-
-      - name: Publish pre-release APK
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="v7.2-rc1"
-          NOTES="Direct download for branch \`v7.2-youtube-fix-snaptube-arrow\` (existing \`main\`, \`v5.5–v7.1\` branches, PR #1, and earlier releases are untouched).
-
-          - **Version:** 7.2 (\`versionCode=20\`), Android 10+ (ARM64)
-          - **Replaced files:** \`src/Main.java\`, \`src/PlaybackService.java\`, \`src/FastYouTube.java\`
-          - **What's changed:**
-            - **YouTube Playback Fix:** First play uses progressive/split H.264+AAC (HLS only for live/HLS-only/retry) with bounded \`streamHops\` (max 2) to prevent HLS ↔ MP4 bounce loops.
-            - **Expanded InnerTube Fallbacks:** \`FastYouTube\` now tries \`VISIONOS\` → \`IOS_PRODUCER\` → \`ANDROID_VR\` → \`ANDROID\` → \`IOS\`.
-            - **Snaptube-Style Floating Download Arrow:** \`MEDIA_ARROW_JS\` + \`LocalClip.webMedia()\` bridge detects \`<video>\`, YouTube embeds, and \`.mp4/.m3u8/.webm/.mkv\` resources on any site and opens the download dock directly.
-            - **Any-Site Fixes & Header Button:** Upgrades \`http://\` links to \`https://\`, enables \`MIXED_CONTENT_COMPATIBILITY_MODE\`, and adds a header Downloads button (\`↓\`).
-          - **Note:** \`YouTubeApi.java\` and \`assets/ublock.txt\` were not attached in this update, so they remain as in \`v7.1\`.
-          - **SHA-256:** \`${{ steps.meta.outputs.sha256 }}\`
-          - **Signing:** Debug key generated by CI. Uninstall any older build signed with a different key before installing."
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/LocalClip.apk --clobber
-            gh release edit "$TAG" --notes "$NOTES"
-          else
-            gh release create "$TAG" dist/LocalClip.apk \
-              --target "$GITHUB_REF_NAME" \
-              --prerelease \
-              --title "LocalClip 7.2 (YouTube Playback Fix + Snaptube Download Arrow)" \
-              --notes "$NOTES"
-          fi

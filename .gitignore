@@ -14,3 +14,9 @@ pass
 local.properties
 __pycache__/
 *.pyc
+
+.gradle/
+.kotlin/
+.idea/
+*.iml
+.cxx/

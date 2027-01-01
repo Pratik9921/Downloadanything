@@ -1,0 +1,8 @@
+-keep class app.secure.browser.Shields { *; }
+-keep class app.secure.browser.Encoder$API { *; }
+-keep class com.sun.jna.** { *; }
+-dontwarn java.awt.**
+-dontwarn javax.swing.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

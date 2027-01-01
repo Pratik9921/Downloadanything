@@ -1,3 +1,11 @@
+# Secure 8.0 preview
+
+[Browser features, privacy limits and build instructions](secure/README.md) · [Android source](secure/app/src/main) · [Native ad blocker](secure/shields)
+
+The new app is built from the secure directory. The material below describes the archived LocalClip 7.2 application.
+
+---
+
 # LocalClip 5.4
 
 Android 10+ (API 29), ARM64. Native Java UI with a Python resolver, FFmpeg for separate tracks and LAME for MP3. Package ID `app.localclip.mp4`. This is a command-line Android project.
