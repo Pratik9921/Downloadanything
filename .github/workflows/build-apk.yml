@@ -1,0 +1,69 @@
+name: Build Secure APK
+on:
+  push:
+    branches: [v8.0-video-browser]
+    paths: ['secure/**', 'assets/**', '.github/workflows/build-apk.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: secure-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Install Android and Rust targets
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724"
+          rustup toolchain install 1.90.0 --profile minimal --target aarch64-linux-android,armv7-linux-androideabi
+          rustup override set 1.90.0
+      - name: Compile filter data and native libraries
+        working-directory: secure
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
+          bash scripts/shields.sh
+          bash scripts/audio.sh
+      - name: Unit tests
+        working-directory: secure
+        run: gradle :app:testReleaseUnitTest
+      - name: Assemble and verify
+        working-directory: secure
+        env:
+          KEY_B64: ${{ secrets.SECURE_KEYSTORE_BASE64 }}
+          SECURE_ALIAS: ${{ secrets.SECURE_ALIAS }}
+          SECURE_STORE_PASS: ${{ secrets.SECURE_STORE_PASS }}
+          SECURE_KEY_PASS: ${{ secrets.SECURE_KEY_PASS }}
+        run: |
+          if [[ -n "$KEY_B64" ]]; then
+            export SECURE_KEYSTORE="$RUNNER_TEMP/secure.p12"
+            umask 077
+            trap 'rm -f "$SECURE_KEYSTORE"' EXIT
+            printf '%s' "$KEY_B64" | base64 -d > "$SECURE_KEYSTORE"
+          else
+            echo "::warning::Preview signature only. CI uploads use a temporary signing key."
+          fi
+          unset KEY_B64
+          gradle :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk Secure-8.0-preview.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Secure-8.0-preview.apk
+          sha256sum Secure-8.0-preview.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Secure-8.0-preview
+          path: |
+            secure/Secure-8.0-preview.apk
+            secure/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30

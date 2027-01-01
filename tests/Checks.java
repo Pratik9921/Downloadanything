@@ -14,6 +14,9 @@ class Checks {
  assert Links.videoLink("https://x.com/user/status/123?utm_source=share&s=20").equals("https://x.com/user/status/123?s=20");
  assert Links.extractUrl("Check this https://youtu.be/Abc-123_789).").equals("https://youtu.be/Abc-123_789");
  assert Links.hls("https://cdn.example.com/stream/master.m3u8?a=1");
+ assert Links.ad("in-parimatch-bonus.example.org","/");
+ assert Links.ad("cdn.clickadu.net","/pop.js");
+ assert Links.isSearchHost("www.google.com") && Links.isSearchHost("yandex.ru") && !Links.isSearchHost("example.org");
  System.out.println("YouTube canonical links verified");
  System.out.println("16 platform and ad rules passed");
  }}

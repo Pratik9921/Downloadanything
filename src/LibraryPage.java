@@ -25,11 +25,11 @@ final class LibraryPage extends LinearLayout {
   catch(Exception ex){m.toast("No compatible player found. Check Downloads/LocalClip.");}
  }
  LibraryPage(Main main){
-  super(main);m=main;setOrientation(VERTICAL);
-  TextView heading=m.label("Downloads",27,m.ink);heading.setTypeface(Typeface.DEFAULT_BOLD);addView(heading);
+  super(main);m=main;setOrientation(VERTICAL);setPadding(m.dp(14),m.dp(10),m.dp(14),0);setBackgroundColor(m.bg);
+  TextView heading=m.label("Downloads",24,m.ink);heading.setTypeface(Typeface.DEFAULT_BOLD);addView(heading);
   summary=m.label("Downloads / LocalClip",13,m.dim);addView(summary);
-  empty=m.label("",16,m.dim);empty.setGravity(Gravity.CENTER);addView(empty,-1,-2);
-  list=new ListView(m);list.setDivider(null);list.setDividerHeight(m.dp(9));list.setEmptyView(empty);
+  empty=m.label("",15,m.dim);empty.setGravity(Gravity.CENTER);empty.setPadding(m.dp(20),m.dp(40),m.dp(20),m.dp(40));addView(empty,-1,-2);
+  list=new ListView(m);list.setDivider(null);list.setDividerHeight(m.dp(10));list.setEmptyView(empty);list.setClipToPadding(false);list.setPadding(0,m.dp(6),0,m.dp(12));
   addView(list,new LayoutParams(-1,0,1));
  }
  private class Row {

@@ -18,18 +18,37 @@ def is_aac(f):
     a=(f.get('acodec') or '').lower()
     return not a or a.startswith(('mp4a','aac'))
 
+def est_size(f, duration):
+    exact = f.get('filesize') or f.get('filesize_approx') or 0
+    if exact: return int(exact), False
+    br = f.get('tbr') or f.get('vbr') or f.get('abr') or 0
+    if br and duration:
+        return int(br * 1000.0 * duration / 8.0), True
+    return 0, True
+
 def clips(info):
     if not info or info.get('has_drm') or info.get('is_live'):return
     if 'entries' in info:
         for item in info['entries'] or []:
             yield from clips(item)
         return
+    duration = int(info.get('duration') or 0)
+    author = str(info.get('uploader') or info.get('channel') or '')
+    channel_id = str(info.get('channel_id') or '')
+    thumb = str(info.get('thumbnail') or '')
+    vid = str(info.get('id') or '')
+    source_url = str(info.get('webpage_url') or info.get('original_url') or '')
+    now_ms = int(time.time() * 1000)
     raw_formats=list(reversed(info.get('formats') or [info]))
     formats=[f for f in raw_formats if (f.get('url') or '').startswith('https://') and not f.get('has_drm') and f.get('protocol','https')=='https' and not f.get('fragments')]
+    hls_master = next((f['url'] for f in raw_formats if (f.get('url') or '').startswith('https://') and not f.get('has_drm') and f.get('protocol') in ('m3u8','m3u8_native') and f.get('manifest_url') is None), '')
+    if not hls_master:
+        hls_master = next((f.get('manifest_url') for f in raw_formats if (f.get('manifest_url') or '').startswith('https://') and not f.get('has_drm') and '.m3u8' in (f.get('manifest_url') or '')), '')
     audio=next((a for a in formats if a.get('vcodec')=='none' and a.get('acodec') not in (None,'none') and a.get('ext') in ('m4a','mp4','aac') and is_aac(a)),None)
     if not audio:audio=next((a for a in formats if a.get('vcodec')=='none' and a.get('acodec') not in (None,'none') and a.get('ext') in ('m4a','mp4','aac')),None)
     if not audio:audio=next((a for a in formats if a.get('vcodec')=='none' and a.get('acodec') not in (None,'none') and a.get('ext')=='webm'),None)
     audio_needs_convert=bool(audio and (audio.get('ext')=='webm' or not is_aac(audio)))
+    audio_size, audio_approx = est_size(audio, duration) if audio else (0, True)
     playlists=[f for f in raw_formats if (f.get('url') or '').startswith('https://') and not f.get('has_drm') and f.get('protocol') in ('m3u8','m3u8_native') and f.get('vcodec')!='none' and f.get('acodec')!='none']
     choices={}
     ranks={}
@@ -49,13 +68,15 @@ def clips(info):
         if key in ranks and rank<=ranks[key]:continue
         ranks[key]=rank
         compat[key]=1 if playable_video else 0
-        title=str(info.get('title') or 'Public video')[:56]
+        title=str(info.get('title') or 'Public video')[:80]
         label=(str(quality)+'p' if quality else 'Original')
-        video_size=f.get('filesize') or f.get('filesize_approx') or 0
-        audio_size=(audio.get('filesize') or audio.get('filesize_approx') or 0) if split else 0
-        size=video_size+audio_size if video_size and (not split or audio_size) else 0
+        video_size, v_approx = est_size(f, duration)
+        a_sz = audio_size if split else 0
+        size=video_size+a_sz if video_size and (not split or a_sz) else 0
+        size_approx = v_approx or (split and audio_approx)
         needs_convert=bool(split and audio_needs_convert)
-        c=dict(url=f['url'],label=label,title=title,width=w,height=h,size=size,quality=quality,verify=split or bool(f.get('acodec')),headers=headers(f))
+        c=dict(url=f['url'],label=label,title=title,author=author,channelId=channel_id,duration=duration,thumb=thumb,videoId=vid,sourceUrl=source_url,resolvedAt=now_ms,width=w,height=h,size=size,sizeApprox=size_approx,quality=quality,verify=split or bool(f.get('acodec')),headers=headers(f))
+        if hls_master:c['hlsUrl']=hls_master
         if f.get('vcodec'):c['vcodec']=str(f['vcodec'])
         if f.get('acodec'):c['acodec']=str(f['acodec'])
         if hls:c.update(hls=True,verify=True)
@@ -63,7 +84,7 @@ def clips(info):
         if not split and not is_aac(f) and f.get('acodec') not in (None,'none'):
             c['convert']=True
         if audio:
-            c.update(sound=audio['url'],soundHeaders=headers(audio),soundSize=audio.get('filesize') or audio.get('filesize_approx') or 0)
+            c.update(sound=audio['url'],soundHeaders=headers(audio),soundSize=audio_size)
         choices[key]=c
     yield from sorted(choices.values(),key=lambda f:(compat.get((f['width'],f['height']),1), f['width']*f['height'] or f['quality']**2, f['quality']),reverse=True)
 
@@ -119,8 +140,8 @@ def lookup(js, url, fast=True):
     elif fast and not youtube and ie_cls is not None:
         direct_ie=ie_cls
     if youtube and fast:
-        # Keep webpage, configs and all supported renditions even on the first pass.
-        opts.update(extractor_args={'youtube':{'skip':['translated_subs','dash'],'player_skip':['initial_data']}},check_formats=False,socket_timeout=5,extractor_retries=0,retries=0)
+        # Use verified working JS-less, PO-token-free clients (visionos up to 4K + ios_producer H.264/AAC up to 1080p).
+        opts.update(extractor_args={'youtube':{'player_client':['visionos','ios_producer'],'skip':['translated_subs','dash'],'player_skip':['initial_data']}},check_formats=False,socket_timeout=5,extractor_retries=0,retries=0)
     elif fast:
         opts.update(socket_timeout=7,extractor_retries=0,retries=0)
     for attempt in range(2):

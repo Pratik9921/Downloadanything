@@ -93,7 +93,13 @@ class Links {
   if(is(h,"threads.net")||is(h,"threads.com"))return "Threads";
   return "";
  }
- static final String[] ads=("doubleclick.net googlesyndication.com googleadservices.com adservice.google.com adsystem.com amazon-adsystem.com adnxs.com pubmatic.com adsrvr.org criteo.com criteo.net taboola.com outbrain.com adform.net openx.net rubiconproject.com popads.net popcash.net propellerads.com exoclick.com trafficjunky.net adsterra.com mgid.com smartadserver.com adnxs-simple.com adroll.com ads.twitter.com ads.youtube.com advertising.com ads.stickyadstv.com applovin.com unityads.unity3d.com adcolony.com media.net indexww.com quantserve.com demdex.net scorecardresearch.com moatads.com serving-sys.com").split(" ");
+ static final String[] ads=("doubleclick.net googlesyndication.com googleadservices.com adservice.google.com adsystem.com amazon-adsystem.com adnxs.com pubmatic.com adsrvr.org criteo.com criteo.net taboola.com outbrain.com adform.net openx.net rubiconproject.com popads.net popcash.net propellerads.com exoclick.com trafficjunky.net adsterra.com mgid.com smartadserver.com adnxs-simple.com adroll.com ads.twitter.com ads.youtube.com advertising.com ads.stickyadstv.com applovin.com unityads.unity3d.com adcolony.com media.net indexww.com quantserve.com demdex.net scorecardresearch.com moatads.com serving-sys.com clickadu.net clickadu.com hilltopads.net hilltopads.com juicyads.com monetag.com galaksion.com onclkds.com highperformanceformat.com profitablegatecpm.com effectivegatecpm.com stripchat.com chaturbate.com bongacams.com parimatch.com parimatchglobal.com pmaffiliates.com 1xbet.com 1win.pro melbet.com mostbet.com betway.com dafabet.com stake.com").split(" ");
+ static final String[] popTokens={"parimatch","pmaffiliates","1xbet","melbet","mostbet","dafabet","clickadu","exoclick","adsterra","propellerads","popunder","popads","popcash","hilltopads","juicyads","trafficjunky","monetag","highperformanceformat","profitablegate","effectivegate","onclkds"};
+ static boolean isSearchHost(String h){
+  if(h==null)return false;
+  h=h.toLowerCase(Locale.ROOT).replaceFirst("\\.$","");
+  return h.contains("google.")||h.contains("yandex.")||is(h,"bing.com")||is(h,"duckduckgo.com")||is(h,"yahoo.com")||is(h,"search.brave.com");
+ }
  static volatile java.util.Set<String> domains=java.util.Collections.emptySet();
  static void load(java.io.InputStream stream)throws java.io.IOException{
   java.util.HashSet<String> filters=new java.util.HashSet<>(150000);
@@ -106,6 +112,7 @@ class Links {
   h=h.toLowerCase(Locale.ROOT).replaceFirst("\\.$","");
   for(String part=h;part.contains(".");part=part.substring(part.indexOf('.')+1))if(domains.contains(part))return true;
   for(String d:ads)if(is(h,d))return true;
+  for(String k:popTokens)if(h.contains(k))return true;
   if(h.startsWith("ads.")||h.startsWith("adserver."))return true;
   return path!=null&&(path.startsWith("/pagead/")||path.startsWith("/api/stats/ads")||path.startsWith("/ads/")||path.endsWith("/adsbygoogle.js"));
  }

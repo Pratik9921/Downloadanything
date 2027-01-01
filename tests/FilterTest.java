@@ -14,6 +14,10 @@ class FilterTest{
   for(String entry:java.nio.file.Files.readAllLines(java.nio.file.Paths.get("assets/easylist.txt"))){
    if(entry.startsWith("D ")||entry.startsWith("T "))assert !Links.domains.contains(entry.substring(2));
   }
-  System.out.println("filter checks passed");
+  Filters.loadMore(new java.io.FileInputStream("assets/ublock.txt"));
+  for(String h:new String[]{"www.youtube.com","www.youtube-nocookie.com","r1.googlevideo.com","i.ytimg.com","www.instagram.com","fbcdn.net","video.twimg.com"})assert !Filters.blocked(h,"/videoplayback","app.localclip.mp4"):h;
+  assert Filters.blocked("adblockenterpriseedition.com","/","example.org");
+  assert Filters.siteCss("sub.example.com").isEmpty() || Filters.siteCss("sub.example.com").contains("display:none!important");
+  System.out.println("filter checks passed (EasyList + uBlock Origin uAssets)");
  }
 }

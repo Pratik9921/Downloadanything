@@ -31,24 +31,70 @@ public class AudioJob extends Service {
   saved=null;status=i.getBooleanExtra("dedicated",false)?"Downloading audio…":"Opening media…";startForeground(92,notice(status),Build.VERSION.SDK_INT>=35?android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING:android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);busy=true;cancel=false;
   new Thread(()->{
    File tmp=new File(getCacheDir(),"track51.part");
-   Uri target=null;String result="Conversion failed. Try a downloaded video.";
+   Uri target=null;String result="Conversion failed. Try again.";
    try{
-    if(i.getBooleanExtra("dedicated",false)){
-     Transfer transfer=new Transfer();
-     fetching=transfer;
-     try(OutputStream audio=new BufferedOutputStream(new FileOutputStream(tmp),131072)){
+    String dataUrl=i.getDataString();
+    String hdrStr=i.getStringExtra("headers");
+    if(hdrStr==null)hdrStr="{}";
+    String sourceUrl=i.getStringExtra("sourceUrl");
+    if(sourceUrl==null)sourceUrl="";
+    String rawTitle=i.getStringExtra("title");
+    boolean dedicated=i.getBooleanExtra("dedicated",false);
+    boolean isHls=i.getBooleanExtra("hls",false);
+    if(dedicated){
+     for(int attempt=0;attempt<3;attempt++){
       if(cancel)throw new InterruptedException();
-      if(i.getBooleanExtra("hls",false))Segments.fetch(transfer,i.getDataString(),VideoJob.headers(new JSONObject(i.getStringExtra("headers"))),audio);
-      else transfer.get(i.getDataString(),VideoJob.headers(new JSONObject(i.getStringExtra("headers"))),audio,"Audio");
-     }finally{fetching=null;}
+      tmp.delete();
+      Transfer transfer=new Transfer();
+      fetching=transfer;
+      try{
+       Map<String,String> hdrs=VideoJob.headers(new JSONObject(hdrStr));
+       if(isHls){
+        try(OutputStream audio=new BufferedOutputStream(new FileOutputStream(tmp),131072)){
+         Segments.fetch(transfer,dataUrl,hdrs,audio);
+        }
+       }else{
+        transfer.getFast(dataUrl,hdrs,tmp,"Audio");
+       }
+       break;
+      }catch(Exception ex){
+       if(cancel)throw new InterruptedException();
+       if(attempt<2&&Links.valid(sourceUrl)&&Transfer.isExpiredError(ex)){
+        status="Refreshing audio link…";
+        JSONObject fresh=Resolver.freshForDownload(AudioJob.this,sourceUrl,360,null);
+        if(fresh!=null){
+         String freshSound=fresh.optString("sound",fresh.optString("audio",""));
+         if(Links.valid(freshSound)){
+          dataUrl=freshSound;
+          JSONObject fh=fresh.optJSONObject("soundHeaders");
+          if(fh==null)fh=fresh.optJSONObject("audioHeaders");
+          if(fh==null)fh=fresh.optJSONObject("headers");
+          hdrStr=fh==null?"{}":fh.toString();
+          isHls=false;
+          continue;
+         }else if(Links.valid(fresh.optString("url"))){
+          dataUrl=fresh.optString("url");
+          JSONObject fh=fresh.optJSONObject("headers");
+          hdrStr=fh==null?"{}":fh.toString();
+          isHls=fresh.optBoolean("hls",false);
+          continue;
+         }
+        }
+       }
+       throw ex;
+      }finally{fetching=null;}
+     }
      if(cancel)throw new InterruptedException();
      status="Converting MP3…";
     }
-    String name="LocalClip-"+System.currentTimeMillis()+".mp3";
+    String cleanTitle=(rawTitle==null?"":rawTitle).replaceAll("[^\\p{L}\\p{M}\\p{N} _-]","").trim();
+    if(cleanTitle.isEmpty())cleanTitle="LocalClip";
+    if(cleanTitle.length()>56)cleanTitle=cleanTitle.substring(0,56).trim();
+    String name=cleanTitle+"-"+System.currentTimeMillis()+".mp3";
     ContentValues v=new ContentValues();v.put("_display_name",name);v.put("mime_type","audio/mpeg");v.put("relative_path","Download/LocalClip");v.put("is_pending",1);
     target=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
     if(target==null)throw new IOException();
-    try(OutputStream out=new BufferedOutputStream(getContentResolver().openOutputStream(target),65536)){convert(i,out);}
+    try(OutputStream out=new BufferedOutputStream(getContentResolver().openOutputStream(target),65536)){convert(i,tmp,out);}
     if(cancel)throw new InterruptedException();
     v.clear();v.put("is_pending",0);
     if(getContentResolver().update(target,v,null,null)!=1)throw new IOException();
@@ -64,11 +110,11 @@ public class AudioJob extends Service {
   }).start();return START_NOT_STICKY;
  }
  public void onTimeout(int id,int type){cancelJob();stopSelf();}
- private void convert(Intent i,OutputStream output)throws Exception{
+ private void convert(Intent i,File tmp,OutputStream output)throws Exception{
   MediaExtractor x=new MediaExtractor();MediaCodec dec=null;Encoder enc=null;
   try{
    Uri u=i.getData();
-   if(i.getBooleanExtra("dedicated",false))x.setDataSource(new File(getCacheDir(),"track51.part").getAbsolutePath());
+   if(i.getBooleanExtra("dedicated",false))x.setDataSource(tmp.getAbsolutePath());
    else if("content".equals(u.getScheme()))x.setDataSource(this,u,null);
    else{
     if(!Links.valid(u.toString()))throw new IOException();
