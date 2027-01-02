@@ -1,9 +1,9 @@
-globalThis.__secureInspect = ((openSiteDownload=false)=>{
+globalThis.__secureInspect = ((openSiteDownload=false,checkCurrent=false)=>{
   const result=[], seen=new Set();
   const youtube=/^(?:www\.|m\.|music\.)?youtube\.com$/.test(location.hostname);
   const id=youtube ? (location.pathname==='/watch' ? new URL(location.href).searchParams.get('v')
     : location.pathname.match(/^\/(?:shorts|embed)\/([\w-]+)/)?.[1]) : '';
-  let player=false;
+  let player=!!document.querySelector('video,audio');
   const siteAction=id && Array.from(document.querySelectorAll(
     'ytm-download-button-renderer button, ytd-download-button-renderer button, button[aria-label="Download"], button[aria-label="डाउनलोड करें"]'
   )).find(b=>!b.disabled && b.getAttribute('aria-disabled')!=='true' &&
@@ -16,53 +16,96 @@ globalThis.__secureInspect = ((openSiteDownload=false)=>{
     if(!u||typeof u!=='string'||u.length>16384||!u.startsWith('https://')||seen.has(u)||result.length>=32)return;
     seen.add(u); result.push([u,String(t||'').slice(0,100),w,h,playing,kind,audio]);
   };
-  // Only look at ordinary URLs already supplied by this document for this video.
-  // No extra player requests, signed-URL changes, cookies or DRM handling.
+  // Only use complete URLs offered by the site's public document for the selected video.
+  // No private player APIs, URL rewriting or DRM handling.
   if(id && /^[\w-]{11}$/.test(id)){
-    let budget=6000000;
-    for(const script of Array.from(document.scripts).slice(0,160)){
-      if(script.src)continue;
-      const raw=script.textContent||'';
-      budget-=raw.length;
-      if(budget<0)break;
-      const match=/(?:\bvar\s+|\bwindow\.)?ytInitialPlayerResponse\s*=\s*(\{)/.exec(raw);
-      if(!match)continue;
-      const start=match.index+match[0].length-1;
-      let depth=0,str=false,info=null;
-      for(let i=start;i<raw.length;i++){
-        const c=raw[i];
-        if(str && c==='\\'){i++;continue;}
-        if(c==='"'){str=!str;continue;}
-        if(str)continue;
-        if(c==='{')depth++;
-        if(c==='}'&&--depth===0){
-          try{info=JSON.parse(raw.slice(start,i+1));}catch{}
-          break;
+    let matched=false;
+    function parseFiles(scripts) {
+      let budget=6000000;
+      for(const script of scripts){
+        if(script.src)continue;
+        const raw=script.textContent||'';
+        budget-=raw.length;
+        if(budget<0)break;
+        const match=/(?:\bytInitialPlayerResponse|window\[['"]ytInitialPlayerResponse['"]\])\s*=\s*(\{)/.exec(raw);
+        if(!match)continue;
+        const start=match.index+match[0].length-1;
+        let depth=0,str=false,info=null;
+        for(let i=start;i<raw.length;i++){
+          const c=raw[i];
+          if(str && c==='\\'){i++;continue;}
+          if(c==='"'){str=!str;continue;}
+          if(str)continue;
+          if(c==='{')depth++;
+          if(c==='}'&&--depth===0){
+            try{info=JSON.parse(raw.slice(start,i+1));}catch{}
+            break;
+          }
         }
+        if(info?.videoDetails?.videoId!==id)continue;
+        matched=true;
+        const data=info.streamingData;
+        if(!data || info.playabilityStatus?.status!=='OK' || info.videoDetails.isLive ||
+           info.videoDetails.isPrivate || data.licenseInfos?.length)break;
+        const plain=f=>typeof f?.url==='string' && f.url.length<=16384 &&
+          f.url.startsWith('https://') && !f.cipher && !f.signatureCipher && !f.drmFamilies?.length &&
+          !f.drmTrackType && !f.isDrc && !f.isExternal;
+        const tracks=Array.isArray(data.adaptiveFormats)?data.adaptiveFormats.slice(0,96).filter(plain):[];
+        const sound=tracks.filter(f=>/^audio\/mp4.*mp4a/i.test(f.mimeType) &&
+          (!f.audioTrack || f.audioTrack.audioIsDefault)).sort((a,b)=>b.bitrate-a.bitrate)[0];
+        const options=[];
+        for(const f of (Array.isArray(data.formats)?data.formats:[]).slice(0,32).filter(plain)){
+          if(/^video\/(mp4|webm)/i.test(f.mimeType) && (f.audioQuality || f.audioChannels || /mp4a|opus|vorbis/i.test(f.mimeType)))
+            options.push({f,kind:'combined',audio:''});
+        }
+        if(sound){
+          for(const f of tracks.filter(f=>/^video\/mp4.*avc1/i.test(f.mimeType)))
+            options.push({f,kind:'pair',audio:sound.url});
+        }
+        options.sort((a,b)=>b.f.height-a.f.height || (a.kind==='combined'?0:1)-(b.kind==='combined'?0:1));
+        for(const {f,kind,audio} of options.slice(0,14)) add(f.url,f.mimeType,f.width,f.height,false,kind,audio);
+        if(sound)add(sound.url,sound.mimeType,0,0,false,'audio');
+        break;
       }
-      if(info?.videoDetails?.videoId!==id)continue;
-      const data=info.streamingData;
-      if(!data || info.playabilityStatus?.status!=='OK' || info.videoDetails.isLive ||
-         info.videoDetails.isPrivate || data.licenseInfos?.length)break;
-      const plain=f=>typeof f?.url==='string' && f.url.length<=16384 &&
-        f.url.startsWith('https://') && !f.cipher && !f.signatureCipher && !f.drmFamilies?.length &&
-        !f.drmTrackType && !f.isDrc && !f.isExternal;
-      const tracks=Array.isArray(data.adaptiveFormats)?data.adaptiveFormats.slice(0,96).filter(plain):[];
-      const sound=tracks.filter(f=>/^audio\/mp4.*mp4a/i.test(f.mimeType) &&
-        (!f.audioTrack || f.audioTrack.audioIsDefault)).sort((a,b)=>b.bitrate-a.bitrate)[0];
-      const options=[];
-      for(const f of (Array.isArray(data.formats)?data.formats:[]).slice(0,32).filter(plain)){
-        if(/^video\/(mp4|webm)/i.test(f.mimeType) && (f.audioQuality || f.audioChannels || /mp4a|opus|vorbis/i.test(f.mimeType)))
-          options.push({f,kind:'combined',audio:''});
-      }
-      if(sound){
-        for(const f of tracks.filter(f=>/^video\/mp4.*avc1/i.test(f.mimeType)))
-          options.push({f,kind:'pair',audio:sound.url});
-      }
-      options.sort((a,b)=>b.f.height-a.f.height || (a.kind==='combined'?0:1)-(b.kind==='combined'?0:1));
-      for(const {f,kind,audio} of options.slice(0,14)) add(f.url,f.mimeType,f.width,f.height,false,kind,audio);
-      if(sound)add(sound.url,sound.mimeType,0,0,false,'audio');
-      break;
+    }
+    parseFiles(Array.from(document.scripts).slice(0,160));
+    // A client-side navigation can leave only the previous video's metadata in the DOM.
+    // On a user's download tap, read just the matching public watch page, without a login.
+    if(checkCurrent && !matched && location.protocol==='https:' && !location.port &&
+       !Array.from(document.querySelectorAll('video')).some(v=>v.currentSrc?.startsWith('https://') || v.mediaKeys)) {
+      return (async()=>{
+        const cancel=new AbortController();
+        const timer=setTimeout(()=>cancel.abort(),5500);
+        let reader;
+        try {
+          const target=location.origin+'/watch?v='+id;
+          const response=await fetch(target,{credentials:'omit',redirect:'error',
+            referrerPolicy:'no-referrer',signal:cancel.signal,headers:{Accept:'text/html'}});
+          if(response.ok && response.headers.get('content-type')?.includes('text/html') && response.body){
+            reader=response.body.getReader();
+            let text='', size=0, lastScan=-262144;
+            const decoder=new TextDecoder();
+            while(size<6000000){
+              const chunk=await reader.read();
+              if(chunk.done)break;
+              size+=chunk.value.length;
+              if(size>6000000)break;
+              text+=decoder.decode(chunk.value,{stream:true});
+              if(size-lastScan>=262144 && text.includes('ytInitialPlayerResponse') && text.includes('</script>')){
+                lastScan=size;
+                parseFiles([{textContent:text}]);
+                if(matched)break;
+              }
+            }
+            if(!matched)parseFiles([{textContent:text}]);
+          }
+        } catch {} finally {
+          clearTimeout(timer);
+          if(reader)reader.cancel().catch(()=>{});
+          cancel.abort();
+        }
+        return [player,result,id,!!siteAction];
+      })();
     }
   }
   for(const el of Array.from(document.querySelectorAll('video,audio')).slice(0,10)){

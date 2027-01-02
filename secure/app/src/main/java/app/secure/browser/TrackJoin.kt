@@ -23,9 +23,18 @@ object TrackJoin {
             } ?: throw Unsupported()
             format=reader.getTrackFormat(track)
             reader.selectTrack(track)
-            if(reader.sampleTime<0 || reader.psshInfo?.isNotEmpty()==true)throw Unsupported()
+            if(reader.psshInfo?.isNotEmpty()==true)throw Unsupported()
+            // AAC encoders can emit priming samples before time zero.
+            // sampleTrackIndex, not a negative timestamp, identifies end of input.
+            if(mime==MediaFormat.MIMETYPE_AUDIO_AAC) {
+                while(reader.sampleTrackIndex>=0 && reader.sampleTime<0) {
+                    if(reader.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED!=0)throw Unsupported()
+                    if(!reader.advance())break
+                }
+            }
+            if(reader.sampleTrackIndex<0 || reader.sampleTime<0)throw Unsupported()
         }
-        val time get()=reader.sampleTime.takeIf { it>=0 } ?: Long.MAX_VALUE
+        val time get()=if(reader.sampleTrackIndex<0)Long.MAX_VALUE else reader.sampleTime
     }
     fun mp4(video:File,audio:File,dest:File,stopped:()->Boolean):File {
         val v=MediaExtractor()

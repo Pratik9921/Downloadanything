@@ -55,3 +55,32 @@ assert.equal(scan()[1].length,1);
 const webView='('+script('inspect').split(' = ').slice(1).join(' = ').trim().slice(0,-1)+')()';
 assert.equal(vm.runInContext(webView,env)[1][0][0],el.currentSrc);
 console.log('PASS · page scan, current video, file pairing, playback events and exclusions');
+
+(async()=>{
+  let reads=0;
+  env.AbortController=AbortController;
+  env.TextDecoder=TextDecoder;
+  env.location=new URL(url);
+  el.currentSrc='blob:test';
+  doc.scripts=[{textContent:'var ytInitialPlayerResponse = '+JSON.stringify(blocked[0])}];
+  env.fetch=async(target,opts)=>{
+    assert.equal(target,url);
+    assert.equal(opts.credentials,'omit');
+    assert.equal(opts.redirect,'error');
+    reads++;
+    return new Response('<script>window["ytInitialPlayerResponse"] = '+JSON.stringify(info)+';</script>',
+      {headers:{'Content-Type':'text/html'}});
+  };
+  assert.equal(env.__secureInspect()[1].length,0);
+  assert.equal(reads,0);
+  const fresh=await env.__secureInspect(false,true);
+  assert.equal(fresh[1][0][6],audio);
+  assert.equal(reads,1);
+  doc.scripts=[{textContent:'var ytInitialPlayerResponse = '+JSON.stringify(blocked[2])}];
+  assert.equal((await env.__secureInspect(false,true))[1].length,0);
+  assert.equal(reads,1);
+  env.location=new URL('https://m.youtube.com.example.org/watch?v='+id);
+  await env.__secureInspect(false,true);
+  assert.equal(reads,1);
+  console.log('PASS · one public document request for a navigation with stale metadata');
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -7,9 +7,11 @@
     if(!port)connect();
     try {port.postMessage({url:location.href,...data});} catch {port=null;}
   }
-  function inspect(scanId){
+  async function inspect(scanId){
     clearTimeout(timer);
-    const [player,items,id,site]=globalThis.__secureInspect();
+    const at=location.href, channel=port;
+    const [player,items,id,site]=await globalThis.__secureInspect(false,!!scanId);
+    if(channel!==port || at!==location.href)return;
     const files=[];
     let length=0;
     for(const item of items){

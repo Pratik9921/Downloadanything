@@ -53,6 +53,7 @@ class Page(val surface: View, val engine: GeckoTab? = null) {
     var progress by mutableIntStateOf(0)
     var failure by mutableStateOf(false)
     var hasPlayer by mutableStateOf(false)
+    var playbackBridge=false
     var siteAction by mutableStateOf(false)
     var scanning by mutableStateOf(false)
     var scanId=0
@@ -444,9 +445,19 @@ open class BrowserActivity : ComponentActivity() {
         val id=++p.scanId
         p.scanning=explicit
         if (explicit) {
-            p.surface.postDelayed({ if (p.scanId==id) p.scanning=false },1800)
+            p.surface.postDelayed({ if (p.scanId==id) p.scanning=false },if(Policy.theaterPage(at))6800 else 1800)
         }
         if(p.engine!=null){p.engine.scan(id);return}
+        if(explicit && p.playbackBridge && Policy.theaterPage(at)) {
+            val fn=Discovery.snapshot.dropLast(2)
+            p.view.evaluateJavascript("""
+                (()=>{const url=location.href;
+                Promise.resolve($fn(false,true)).then(sources=>{
+                    if(url===location.href)SecurePlayback.postMessage(JSON.stringify({url,sources,scanId:$id}));
+                });})()
+            """.trimIndent(),null)
+            return
+        }
         p.view.evaluateJavascript(Discovery.snapshot) { raw ->
             if (at!=p.origin || id!=p.scanId || !pages.contains(p)) return@evaluateJavascript
             p.scanning=false
@@ -501,11 +512,21 @@ open class BrowserActivity : ComponentActivity() {
         cookies.setAcceptThirdPartyCookies(w,false)
         val playbackOrigins=setOf("https://m.youtube.com","https://www.youtube.com","https://youtube.com","https://music.youtube.com")
         val canWatch=WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        p.playbackBridge=canWatch
         if(canWatch) WebViewCompat.addWebMessageListener(w,"SecurePlayback",playbackOrigins) { _,message,_,main,_ ->
             if(main && current===p)runCatching {
-                val data=message.data?.takeIf { it.length<=18000 } ?: return@runCatching
+                val data=message.data?.takeIf { it.length<=240000 } ?: return@runCatching
                 val event=org.json.JSONObject(data)
-                p.playback(event.optString("url"),event.optBoolean("playing"))
+                val url=event.optString("url")
+                if(event.has("playing"))p.playback(url,event.optBoolean("playing"))
+                else if(p.scanning && event.optInt("scanId")==p.scanId && Policy.theaterPage(p.origin) &&
+                        Policy.videoId(url)==Policy.videoId(p.origin)) {
+                    val found=Discovery.decode(event.getJSONArray("sources").toString(),p.origin)
+                    p.scanning=false
+                    p.hasPlayer=found.hasPlayer
+                    p.siteAction=found.siteAction
+                    p.acceptSources(found.files,true)
+                }
             }
         }
         w.webChromeClient = object : WebChromeClient() {
