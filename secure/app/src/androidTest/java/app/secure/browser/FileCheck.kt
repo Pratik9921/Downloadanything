@@ -15,10 +15,10 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 
-/** Host-generated silent fixtures live only in the test APK. Test with no external traffic. */
+/** Test media lives only in the test APK. No live media or user account is needed. */
 class FileCheck : Instrumentation() {
     private fun awaitUi(description:String,condition:()->Boolean) {
-        repeat(100){
+        repeat(200){
             var ok=false
             runOnMainSync { ok=condition() }
             if(ok)return
@@ -31,6 +31,65 @@ class FileCheck : Instrumentation() {
         runOnMainSync { w.evaluateJavascript(expression){ answer.offer(it?:"") } }
         return answer.poll(5,TimeUnit.SECONDS) ?: error("No WebView response")
     }
+    private fun returnToBrowser() {
+        val component=targetContext.packageName+"/"+MainActivity::class.java.name
+        uiAutomation.executeShellCommand("am start -W -f 0x20020000 -n "+component)
+            .let { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { stream->stream.readBytes() } }
+    }
+    private fun geckoCheck(a:MainActivity) {
+        val video=context.assets.open("loop.webm").use { android.util.Base64.encodeToString(it.readBytes(),android.util.Base64.NO_WRAP) }
+        val html="""<html><head><meta name="viewport" content="width=device-width"><title>ready</title></head>
+            <body style="margin:0"><video loop playsinline style="width:100vw;height:100vh" src="data:video/webm;base64,$video"></video>
+            <script>const v=document.querySelector('video');
+            document.onclick=()=>v.play().catch(e=>document.title=e.name);
+            v.ontimeupdate=()=>document.title='time'+Math.floor(v.currentTime*1000);
+            v.onerror=()=>document.title='media-error';</script></body></html>"""
+        lateinit var tab:GeckoTab
+        lateinit var p:Page
+        runOnMainSync {
+            tab=GeckoTab(a)
+            p=Page(tab.widget,tab)
+            tab.initialize(p)
+            a.pages.add(p)
+            a.select(p)
+        }
+        awaitUi("Gecko startup"){p.engineReady}
+        runOnMainSync {
+            val session=tab.widget.session!!
+            // The test document lives entirely in memory. No site, account or network fixture.
+            session.navigationDelegate=null
+            session.load(org.mozilla.geckoview.GeckoSession.Loader().data(html.toByteArray(),"text/html"))
+        }
+        awaitUi("Local Gecko player"){(p.title=="ready" || p.title.startsWith("time")) && tab.widget.width>0}
+        Thread.sleep(650)
+        val xy=IntArray(2)
+        runOnMainSync {
+            tab.widget.getLocationOnScreen(xy)
+            xy[0]+=tab.widget.width/2
+            xy[1]+=tab.widget.height/2
+        }
+        val now=android.os.SystemClock.uptimeMillis()
+        for(action in listOf(android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_UP)){
+            val touch=android.view.MotionEvent.obtain(now,android.os.SystemClock.uptimeMillis(),action,
+                xy[0].toFloat(),xy[1].toFloat(),0)
+            touch.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+            sendPointerSync(touch)
+            touch.recycle()
+            Thread.sleep(80)
+        }
+        fun elapsed()=p.title.removePrefix("time").toIntOrNull()?:0
+        try { awaitUi("Gecko media session"){ p.audible && elapsed()>400 } }
+        catch (failure:Throwable){ error("Gecko did not start, title="+p.title.take(40)+", playing="+p.audible) }
+        runOnMainSync { check(a.moveTaskToBack(true)) }
+        Thread.sleep(1200)
+        val first=elapsed()
+        Thread.sleep(2500)
+        returnToBrowser()
+        awaitUi("Gecko return"){a.hasWindowFocus() && a.current===p}
+        Thread.sleep(450)
+        check(elapsed()>first+1750 && p.audible){"Gecko stopped in background "+first+" to "+elapsed()}
+        runOnMainSync { p.pauseMedia() }
+    }
     /** Supply a local video and an extensionless download button, with the network disabled. */
     private fun browserCheck(clip:File){
         val prefs=targetContext.getSharedPreferences("browser_NORMAL",Context.MODE_PRIVATE)
@@ -41,7 +100,7 @@ class FileCheck : Instrumentation() {
             awaitUi("Browser startup"){ a.ready && a.hasWindowFocus() }
             val data=android.util.Base64.encodeToString(clip.readBytes(),android.util.Base64.NO_WRAP)
             val html="""<html><body><video loop playsinline autoplay src="data:video/mp4;base64,$data"></video>
-                <a href="/export" download="saved.mp4">Save</a></body></html>"""
+                <a href="https://fixture.test/export" download="saved.mp4">Save</a></body></html>"""
             lateinit var p:Page
             lateinit var w:WebView
             val pageUrl="https://fixture.test/watch"
@@ -54,9 +113,10 @@ class FileCheck : Instrumentation() {
                 a.pages.add(p)
                 a.select(p)
                 a.begin(p,pageUrl)
-                w.loadDataWithBaseURL(pageUrl,html,"text/html","utf-8",null)
+                w.loadDataWithBaseURL(pageUrl,html,"text/html","utf-8",pageUrl)
             }
-            awaitUi("Fixture load"){w.progress==100 && w.url==pageUrl}
+            val loaded="!!(document.querySelector('video') && document.querySelector('a[download]'))"
+            check((1..70).any { Thread.sleep(100); js(w,loaded)=="true" }){"Player or file link missing from test document"}
             runOnMainSync { a.showMedia(p) }
             awaitUi("Download sheet did not detect the file"){ !p.scanning && p.media.any { it.url=="https://fixture.test/export" && it.ext=="mp4" } }
             runOnMainSync { a.panel=null }
@@ -76,12 +136,14 @@ class FileCheck : Instrumentation() {
                 val saved=bundle.getBundle("normalTabs")!!
                 check(saved.getInt("selected")==0 && TabState.read(saved.getBundle("tab0")!!)?.url==pageUrl)
                 check(!TabState.eligible("https://fixture.test/video?token=secret"))
-                a.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             }
+            returnToBrowser()
             awaitUi("Return to the playing tab"){ a.hasWindowFocus() && a.current===p }
             check(js(w,"window.ticks").toInt()>=before){"Page reloaded on return"}
             runOnMainSync { p.pauseMedia() }
             check(js(w,"$media.paused")=="true")
+            sendStatus(0,Bundle().apply{putString("stream","PASS: WebView file detection, Home, background playback and return")})
+            geckoCheck(a)
         } finally {
             runOnMainSync { a.finish() }
             prefs.edit().remove("light").commit()
@@ -123,7 +185,7 @@ class FileCheck : Instrumentation() {
                 targetContext.contentResolver.delete(saved,null,null)
                 folder.deleteRecursively()
             }
-            results.putString("stream","PASS: saved and reopened the MP4 with AVC and AAC. File discovery, background playback and return verified.")
+            results.putString("stream","PASS: saved and reopened the MP4 with AVC and AAC. File discovery, WebView and GeckoView background playback and return verified.")
             finish(Activity.RESULT_OK,results)
         }catch(e:Throwable){
             results.putString("stream",e.stackTraceToString())

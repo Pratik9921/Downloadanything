@@ -35,7 +35,7 @@ adb shell input keyevent 82
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w app.secure.browser.origin.preview84.test/app.secure.browser.FileCheck | tee "$RUNNER_TEMP/media.txt"
-grep -F 'PASS: saved and reopened' "$RUNNER_TEMP/media.txt"
+grep -F 'PASS: saved and reopened' "$RUNNER_TEMP/media.txt" || { adb logcat -d -s AndroidRuntime:E Secure:V |tail -35; exit 1; }
 adb logcat -c
 adb shell am start -W -a android.intent.action.VIEW -d https://example.org/ -n app.secure.browser.origin.preview84/app.secure.browser.MainActivity
 for i in {1..40}; do
