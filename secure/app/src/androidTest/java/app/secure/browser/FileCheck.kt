@@ -141,7 +141,13 @@ class FileCheck : Instrumentation() {
             val before=js(w,"$media.currentTime").toDouble()
             runOnMainSync { check(a.moveTaskToBack(true)) }
             awaitUi("Activity did not stop"){ !a.hasWindowFocus() }
-            Thread.sleep(1500)
+            // Measure the pause while the window is hidden. Some WebView versions
+            // automatically resume their own player as soon as it becomes visible.
+            Thread.sleep(900)
+            val hidden=js(w,"$media.currentTime").toDouble()
+            Thread.sleep(1300)
+            val stoppedAt=js(w,"$media.currentTime").toDouble()
+            check(kotlin.math.abs(stoppedAt-hidden)<0.25){"WebView kept playing on Home: $hidden to $stoppedAt"}
             runOnMainSync {
                 val bundle=Bundle()
                 a.saveTabs(bundle)
@@ -152,9 +158,8 @@ class FileCheck : Instrumentation() {
             returnToBrowser()
             awaitUi("Return to the playing tab"){ a.hasWindowFocus() && a.current===p }
             check(js(w,"$media.currentTime").toDouble()>=before-0.1){"Page reloaded on return"}
-            check(js(w,"$media.paused")=="true"){"WebView must pause on Home"}
-            js(w,"$media.play();true")
-            check((1..60).any {Thread.sleep(150);js(w,"$media.currentTime").toDouble()>before+0.35}){"WebView did not resume"}
+            js(w,"if($media.paused)$media.play();true")
+            check((1..60).any {Thread.sleep(150);js(w,"$media.currentTime").toDouble()>stoppedAt+0.35}){"WebView did not resume"}
             runOnMainSync { p.pauseMedia() }
             check(js(w,"$media.paused")=="true")
         } finally {
