@@ -32,7 +32,7 @@ Linux x86-64, JDK 17, Gradle 9.9.4, Android SDK 37.2 with build tools 37.0.0, Py
     export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724
     bash scripts/shields.sh
     bash scripts/audio.sh
-    gradle :app:testReleaseUnitTest :app:assembleRelease
+    gradle :app:test :app:assembleRelease
     "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
 
 Gradle runs scripts/extension.py to verify the pinned Mozilla archive by SHA-256 and unpack uBlock Origin with its original sources and license. Use -Pabi=arm64-v8a to build a smaller ARM64 APK. The default build includes both ARM targets. There is no need to install Firefox separately.

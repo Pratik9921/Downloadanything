@@ -42,7 +42,9 @@ jobs:
           bash scripts/audio.sh
       - name: Unit tests
         working-directory: secure
-        run: gradle :app:testReleaseUnitTest
+        run: |
+          gradle :app:test
+          find app/build/test-results -name 'TEST-*.xml' -print | grep -F 'Browser81Test'
       - name: Assemble and verify
         working-directory: secure
         env:
@@ -72,3 +74,24 @@ jobs:
             secure/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.4'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: false
+      - name: Verify extension startup on Android 14
+        working-directory: secure
+        run: bash scripts/check-browser.sh
