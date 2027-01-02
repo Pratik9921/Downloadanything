@@ -27,7 +27,8 @@ adb shell settings put system screen_off_timeout 1200000
 adb shell svc power stayon true
 node scripts/check-media.cjs
 if ! command -v ffmpeg >/dev/null; then
-  sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+  sudo apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 -o Acquire::http::Timeout=15 -o Acquire::Languages=none update -qq
+  sudo apt-get install -y -qq --no-install-recommends ffmpeg
 fi
 bash scripts/test-clips.sh
 gradle -PstandalonePreview -Pabi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest

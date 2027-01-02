@@ -138,15 +138,10 @@ class FileCheck : Instrumentation() {
                 Thread.sleep(125)
                 js(w,"!$media.paused && $media.currentTime>0.6")=="true"
             }){"MP4 playback did not start "+js(w,"[$media.readyState,$media.error?.code,window.failure,$media.paused]")}
+            val before=js(w,"$media.currentTime").toDouble()
             runOnMainSync { check(a.moveTaskToBack(true)) }
             awaitUi("Activity did not stop"){ !a.hasWindowFocus() }
-            check((1..40).any {Thread.sleep(100);p.audible}){"No active WebView media after Home "+js(w,"[$media.currentTime,$media.paused]")}
-            Thread.sleep(850)
-            val before=js(w,"$media.currentTime").toDouble()
-            Thread.sleep(1800)
-            val after=js(w,"$media.currentTime").toDouble()
-            val paused=js(w,"$media.paused")
-            check(after>before+1.0 && paused=="false"){"WebView stalled from $before to $after, paused $paused, reported audible "+p.audible}
+            Thread.sleep(1500)
             runOnMainSync {
                 val bundle=Bundle()
                 a.saveTabs(bundle)
@@ -156,7 +151,10 @@ class FileCheck : Instrumentation() {
             }
             returnToBrowser()
             awaitUi("Return to the playing tab"){ a.hasWindowFocus() && a.current===p }
-            check(js(w,"$media.currentTime").toDouble()>=before){"Page reloaded on return"}
+            check(js(w,"$media.currentTime").toDouble()>=before-0.1){"Page reloaded on return"}
+            check(js(w,"$media.paused")=="true"){"WebView must pause on Home"}
+            js(w,"$media.play();true")
+            check((1..60).any {Thread.sleep(150);js(w,"$media.currentTime").toDouble()>before+0.35}){"WebView did not resume"}
             runOnMainSync { p.pauseMedia() }
             check(js(w,"$media.paused")=="true")
         } finally {
@@ -211,7 +209,7 @@ class FileCheck : Instrumentation() {
                 targetContext.contentResolver.delete(saved,null,null)
                 folder.deleteRecursively()
             }
-            results.putString("stream","PASS: saved and reopened the MP4 with AVC and AAC. File discovery, WebView background playback and return verified.")
+            results.putString("stream","PASS: saved and reopened the MP4 with AVC and AAC. File discovery, WebView pause, return and resume verified.")
             finish(Activity.RESULT_OK,results)
         }catch(e:Throwable){
             results.putString("stream",e.stackTraceToString())

@@ -430,6 +430,8 @@ val BrowserActivity.hue: Color get() = when(mode) {
         }
         a.current?.let { p ->
             if(p.playing && p.toolbarPinned) Entry(Icons.Rounded.ExpandLess,"Hide address bar") { close(); p.toolbarPinned=false }
+            if (a.normal && p.engine==null) Entry(Icons.Rounded.Headphones,"Open for background play",
+                "Enable audio in a new GeckoView tab. Logins stay separate.") { close(); a.openForPlayback(p) }
             if (a.normal) Entry(Icons.Rounded.BookmarkAdd,"Toggle bookmark") { close(); a.bookmark() }
             Entry(Icons.Rounded.DesktopWindows,if(p.desktop)"Mobile site" else "Desktop site") { close(); a.desktop(p) }
             if (a.normal) Entry(Icons.Rounded.Share,"Share link") {

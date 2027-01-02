@@ -117,7 +117,7 @@ import kotlinx.coroutines.*
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end=12.dp,top=10.dp,bottom=14.dp)) {
                             Text("Background playback",fontWeight=FontWeight.SemiBold)
-                            Text("Keep audio playing when you leave Secure. Some sites pause playback.",
+                            Text("Normal GeckoView tabs only. Some sites pause their own players.",
                                 fontSize=13.sp,color=Silver)
                         }
                         Switch(checked=a.background,onCheckedChange=a::allowBackground)
