@@ -44,7 +44,7 @@ fun Context.saveToPhone(name: String, mime: String, gallery: Boolean = false,
 }
 
 class JobInfo(val id: String, var name: String, var url: String, val type: String,
-              val ua: String, val mp3: Boolean, saved: String = "",val server:String = "") {
+              val ua: String, val mp3: Boolean, saved: String = "",val server:String = "",var companionAudio:String = "") {
     var status by mutableStateOf(if (saved.isEmpty()) "Paused" else "Saved")
     var uri by mutableStateOf(saved)
     var bytes by mutableLongStateOf(0L)
@@ -76,26 +76,32 @@ object Transfers {
             for (i in 0 until a.length()) {
                 val r = a.getJSONArray(i)
                 rows.add(JobInfo(r.getString(0),r.getString(1),r.getString(2),r.getString(3),
-                    r.getString(4),r.getBoolean(5),r.getString(6),r.optString(7)))
+                    r.getString(4),r.getBoolean(5),r.getString(6),r.optString(7),r.optString(8)))
             }
         }
     }
     fun persist(c: Context) {
         val all = JSONArray()
         rows.forEach { j ->
-            all.put(JSONArray().put(j.id).put(j.name).put(j.url).put(j.type).put(j.ua).put(j.mp3).put(j.uri).put(j.server))
+            all.put(JSONArray().put(j.id).put(j.name).put(j.url).put(j.type).put(j.ua).put(j.mp3).put(j.uri).put(j.server).put(j.companionAudio))
         }
         c.getSharedPreferences(prefsKey,0).edit().putString("list",all.toString()).apply()
     }
     fun add(a: BrowserActivity, p: Page, media: Media, mp3: Boolean) {
         if (!a.canSave || !media.savable || Policy.https(media.url) == null) return
-        if (rows.any { it.url == media.url && it.mp3 == mp3 && it.server==a.proxyServer }) {
+        val audio=media.companionAudio
+        if(audio.isNotEmpty() && Policy.https(audio)==null)return
+        val source=if(mp3 && audio.isNotEmpty())audio else media.url
+        val old=rows.firstOrNull { it.url==source && it.mp3==mp3 && it.server==a.proxyServer }
+        if (old!=null) {
             a.panel = Panel.DOWNLOADS
-            return a.say("Already in Downloads")
+            if(!old.running && !old.queued)resume(a,old) else a.say("Already in Downloads")
+            return
         }
         val title = Policy.fileName(p.title.ifBlank { Uri.parse(media.url).lastPathSegment.orEmpty().substringBeforeLast('.') })
         val job = JobInfo(UUID.randomUUID().toString(),title + "." + if(mp3)"mp3" else media.ext,
-            media.url,media.ext,p.userAgent,mp3,server=a.proxyServer)
+            source,if(source==media.url)media.ext else "m4a",p.userAgent,mp3,server=a.proxyServer,
+            companionAudio=if(mp3)"" else audio)
         rows.add(0,job)
         resume(a,job)
         a.panel = Panel.DOWNLOADS
@@ -165,18 +171,20 @@ open class TransferService : Service() {
                     val uri = withContext(Dispatchers.IO) { download(job) }
                     job.uri = uri.toString()
                     job.url = ""
+                    job.companionAudio = ""
                     job.status = "Saved · Downloads/Secure"
                     Transfers.persist(this@TransferService)
                 } catch (e: Exception) {
                     job.status = when {
                         job.stopped -> "Paused"
+                        e is TrackJoin.Unsupported -> "Couldn’t join tracks · try a different quality"
                         e is PlaylistError -> e.message ?: "Unsupported playlist"
                         e is UnsupportedOperationException -> "Audio format unavailable"
-                        e is IOException && e.message?.startsWith("Link expired")==true -> "Link expired or restricted"
+                        e is IOException && e.message?.startsWith("Link expired")==true -> "Access refused or expired · check the page again"
                         e is IOException && e.message?.startsWith("Server busy")==true -> "Server busy · retry later"
                         e is IOException && e.message?.contains("ENOSPC")==true -> "Free up some storage"
                         e is IOException && e.message?.startsWith("No direct")==true -> "No direct media file"
-                        else -> "Interrupted · tap retry"
+                        else -> "Interrupted · tap Resume"
                     }
                 } finally {
                     job.running = false
@@ -212,6 +220,24 @@ open class TransferService : Service() {
             val vod=ClearPlaylist(network,j.ua,dir,{j.stopped},report).save(j.url)
             if (!j.mp3) withContext(Dispatchers.Main) { j.name=j.name.substringBeforeLast('.')+"."+vod.extension }
             vod
+        } else if(j.companionAudio.isNotEmpty()) {
+            val tracks=coroutineScope {
+                val counts=LongArray(2)
+                val totals=LongArray(2)
+                listOf(j.url,j.companionAudio).mapIndexed { index,source ->
+                    async(Dispatchers.IO) {
+                        RangeFile(network,source,j.ua,File(dir,"track-$index"),{j.stopped || !isActive}) { done,total ->
+                            synchronized(counts){
+                                counts[index]=done
+                                totals[index]=total
+                                report(counts.sum(),if(totals.all {it>0})totals.sum() else -1)
+                            }
+                        }.run()
+                    }
+                }.awaitAll()
+            }
+            withContext(Dispatchers.Main){j.status="Joining video and audio";j.speed=0}
+            TrackJoin.mp4(tracks[0],tracks[1],File(dir,"joined.mp4")){j.stopped}
         } else RangeFile(network,j.url,j.ua,dir,{j.stopped},report).run()
         if (j.stopped) throw InterruptedIOException()
         withContext(Dispatchers.Main) { j.status = if (j.mp3) "Converting to MP3" else "Saving"; j.speed=0 }

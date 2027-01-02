@@ -10,8 +10,9 @@ android {
         applicationId 'app.secure.browser.origin'
         minSdk 29
         targetSdk 35
-        versionCode 23
-        versionName '8.2-preview'
+        versionCode 24
+        versionName '8.3-preview'
+        testInstrumentationRunner 'app.secure.browser.FileCheck'
     }
     signingConfigs {
         preview {
@@ -39,6 +40,7 @@ android {
     // Keep extension translation directories such as _locales.
     androidResources { ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~' }
     sourceSets.main.assets.srcDirs += ['../../assets','build/filters','build/extensions']
+    sourceSets.androidTest.assets.srcDirs += ['build/videoTest']
     sourceSets.main.jniLibs.srcDirs += ["build/audio","build/shields"]
     packaging { jniLibs.useLegacyPackaging = true }
     if (project.hasProperty("abi")) { defaultConfig.ndk.abiFilters project.property("abi") }

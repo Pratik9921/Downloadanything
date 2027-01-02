@@ -25,9 +25,17 @@ for i in {1..90}; do
 done
 adb shell settings put system screen_off_timeout 1200000
 adb shell svc power stayon true
-gradle -Pabi=x86_64 :app:assembleDebug
+node scripts/check-media.cjs
+if ! command -v ffmpeg >/dev/null; then
+  sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+fi
+bash scripts/test-clips.sh
+gradle -Pabi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
 adb shell input keyevent 82
 adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w app.secure.browser.origin.test/app.secure.browser.FileCheck | tee "$RUNNER_TEMP/media.txt"
+grep -F 'PASS: saved and reopened' "$RUNNER_TEMP/media.txt"
 adb logcat -c
 adb shell am start -W -a android.intent.action.VIEW -d https://example.org/ -n app.secure.browser.origin/app.secure.browser.MainActivity
 for i in {1..40}; do
@@ -36,10 +44,23 @@ for i in {1..40}; do
     adb shell pidof app.secure.browser.origin
     adb shell uiautomator dump /sdcard/view.xml >/dev/null
     adb shell cat /sdcard/view.xml > "$RUNNER_TEMP/view.xml"
-    grep -E -o 'Check for downloadable video|Download media, [0-9]+ available|Page unavailable' "$RUNNER_TEMP/view.xml" || {
+    grep -o 'text="Download"' "$RUNNER_TEMP/view.xml" || {
       grep -oE '(content-desc|text)="[^"]+"' "$RUNNER_TEMP/view.xml" | cut -c1-96
       break
     }
+    ! grep -q 'Check for downloadable video\|Download media,' "$RUNNER_TEMP/view.xml" || exit 1
+    read -r x y < <(python3 - "$RUNNER_TEMP/view.xml" <<'PY'
+from xml.etree import ElementTree as ET
+import re,sys
+nodes=ET.parse(sys.argv[1]).findall('.//node[@text="Download"]')
+x,y,b,r=map(int,re.findall('[0-9]+',nodes[-1].get("bounds")))
+print((x+b)//2,(y+r)//2)
+PY
+    )
+    adb shell input tap "$x" "$y"
+    sleep 3
+    adb shell uiautomator dump /sdcard/download.xml >/dev/null
+    adb shell cat /sdcard/download.xml | grep -o 'text="My downloads"'
     exit 0
   fi
   sleep 2

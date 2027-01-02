@@ -42,7 +42,14 @@ class RenderTest {
                         android.graphics.Color.red(color)>185 && android.graphics.Color.green(color)<100
                     }
                 }
-                check(red>2000) { "Download button missing on $tag" }
+                check(red<20) { "A floating red button reappeared on $tag" }
+                val mint=(w/2-90..w/2+90).sumOf { x ->
+                    (h-175 until h).count { y ->
+                        val color=b.getPixel(x,y)
+                        android.graphics.Color.green(color)>150 && android.graphics.Color.red(color)<70
+                    }
+                }
+                check(mint>4000) { "Missing bottom download on $tag" }
             }
         }
         capture("home")
@@ -83,8 +90,10 @@ class RenderTest {
         check(a.pages.size==1)
         check(a.current!!.media.single().ext=="mp4")
         capture("player")
-        a.panel=Panel.MEDIA
+        a.showMedia(tab)
         settle()
+        check(a.panel==Panel.MEDIA)
+        check(tab.media.single().ext=="mp4")
         a.panel=null
         a.bookmark()
         check(a.saved.size==1)
@@ -92,6 +101,20 @@ class RenderTest {
         check(a.pages.size==2)
         a.close(a.current!!)
         check(a.pages.size==1)
+        val video="https://m.youtube.com/watch?v=abcdef12345"
+        a.go(video)
+        tab.playback(video,true)
+        check(tab.collapsed)
+        capture("player-theater")
+        tab.toolbarPinned=true
+        check(!tab.collapsed)
+        tab.playback(video,false)
+        check(!tab.collapsed && !tab.toolbarPinned)
+        tab.playback(video,true)
+        a.location(tab,"https://m.youtube.com/watch?v=zxcvbnmasdf")
+        check(!tab.collapsed)
+        tab.playback(video,true)
+        check(!tab.collapsed)
         a.select(null)
         check(a.current==null)
         a.panel=Panel.STATUS

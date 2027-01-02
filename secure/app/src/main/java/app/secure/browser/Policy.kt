@@ -5,7 +5,7 @@ import java.net.URLEncoder
 
 enum class Mode { NORMAL, PRIVATE, PROXY }
 data class Link(val title: String, val url: String)
-data class Media(val url: String, val ext: String, val detail: String = "") {
+data class Media(val url: String, val ext: String, val detail: String = "", val companionAudio:String = "") {
     val savable get() = ext != "mpd"
     val list get() = ext in setOf("m3u8", "mpd")
     val audio get() = ext in setOf("m4a","mp3","ogg","wav","opus","aac")
@@ -25,6 +25,17 @@ object Policy {
         return isYouTube(u.host) && (u.host=="youtu.be" || u.encodedPath=="/watch" ||
             u.encodedPath.startsWith("/shorts/") || u.encodedPath.startsWith("/embed/"))
     }
+    private val youtubeSites = setOf("m.youtube.com","www.youtube.com","youtube.com","music.youtube.com")
+    fun videoId(page:String):String? {
+        val u=page.toHttpUrlOrNull() ?: return null
+        if (!u.isHttps || u.host !in youtubeSites || u.port!=443) return null
+        return (when(u.pathSegments.first()) {
+            "watch" -> u.queryParameter("v")
+            "shorts","embed" -> u.pathSegments.getOrNull(1)
+            else -> null
+        })?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+    }
+    fun theaterPage(page:String) = videoId(page)!=null
     fun mobileLink(input:String):String? {
         val u = input.toHttpUrlOrNull() ?: return null
         if (!u.isHttps || u.username.isNotEmpty() || u.password.isNotEmpty()) return null
@@ -75,10 +86,14 @@ object Policy {
     fun shared(text: String): String? =
         Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE).find(text)?.value
             ?.trimEnd('.', ',', ')', ']')?.let(::address)
+    fun proxyAddress(text:String):String {
+        val input=text.trim()
+        return if(input.startsWith("http://",true)) input.drop(7).removeSuffix("/") else input
+    }
     fun proxy(text: String): String? {
-        val m = server.matchEntire(text.trim()) ?: return null
+        val m = server.matchEntire(proxyAddress(text)) ?: return null
         if (m.groupValues[2].toInt() !in 1..65535) return null
-        val endpoint = "http://" + text.trim()
+        val endpoint = "http://" + proxyAddress(text)
         return endpoint.takeIf { endpoint.toHttpUrlOrNull() != null }
     }
     fun pathLooksLikeMedia(segment:String?):Boolean =
@@ -92,6 +107,30 @@ object Policy {
             return mime?.takeIf { it in types }
         }
         return null
+    }
+    // Player metadata can offer whole, unencrypted files. Never infer one from a segment.
+    private fun offer(link:String,kind:String):String? {
+        val u=https(link)?.toHttpUrlOrNull() ?: return null
+        if (!playbackHost(u.host) || u.port!=443 || u.encodedPath!="/videoplayback" ||
+            u.fragment!=null || u.queryParameterNames.any {
+                it.lowercase() in partialFields || it.lowercase() in setOf("s","cipher","signaturecipher","drm","live","ump","sabr")
+            }) return null
+        val actual=u.queryParameter("mime")?.substringBefore(';')?.lowercase()
+        if (actual!=null && actual!=kind) return null
+        return u.toString()
+    }
+    fun watchFile(page:String, id:String, url:String, mime:String, kind:String, audio:String, detail:String):Media? {
+        if (id.isBlank() || videoId(page)!=id) return null
+        val type=mime.substringBefore(';').lowercase().trim()
+        val link=offer(url,type) ?: return null
+        return when {
+            kind=="combined" && type in setOf("video/mp4","video/webm") ->
+                Media(link,if(type=="video/mp4")"mp4" else "webm",detail)
+            kind=="pair" && type=="video/mp4" && audio!=url ->
+                Media(link,"mp4",detail,offer(audio,"audio/mp4") ?: return null)
+            kind=="audio" && type=="audio/mp4" -> Media(link,"m4a",detail)
+            else -> null
+        }
     }
     fun media(s: String, mime: String = "", detail: String = ""): Media? {
         val u = https(s)?.toHttpUrlOrNull() ?: return null

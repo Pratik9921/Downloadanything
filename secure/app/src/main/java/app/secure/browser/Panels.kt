@@ -145,31 +145,26 @@ import kotlinx.coroutines.*
             }
             Panel.MEDIA -> if (p!=null && a.canSave) MediaOptions(a,p)
             Panel.PROXY -> {
-                var server by remember { mutableStateOf(a.prefs.getString("server","").orEmpty()) }
+                val saved=a.prefs.getString("server","").orEmpty()
+                var server by remember { mutableStateOf(saved) }
                 var query by remember { mutableStateOf(a.pendingProxy) }
-                Heading("Search or browse","Choose how to connect. Normal search works without a proxy.")
+                Heading("Proxy tab","Use a trusted HTTP proxy for this tab and its downloads.")
                 OutlinedTextField(query,{query=it},modifier=Modifier.fillMaxWidth(),singleLine=true,
-                    label={Text("Search Google or enter URL")})
-                Spacer(Modifier.height(12.dp))
-                Action(if (query.isBlank()) "Open Google" else "Go in normal tab",Icons.Rounded.Search,Modifier.fillMaxWidth()) {
-                    a.go(query.ifBlank { Policy.google },true)
-                }
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider(color=Line)
-                Caption("Optional HTTP proxy")
+                    label={Text("Google search or page URL")})
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(server,{server=it},modifier=Modifier.fillMaxWidth(),singleLine=true,
-                    label={Text("Host and port")},placeholder={Text("proxy.example.org:8080")})
-                Text("Use a server you trust. Proxy tabs and their downloads stay on that route. There is no automatic direct fallback.",
-                    color=Silver,fontSize=13.sp,modifier=Modifier.padding(vertical=12.dp))
-                OutlinedButton(onClick={
-                    val target=Policy.address(query.ifBlank { Policy.google })
-                    if(target==null) a.say("Enter an HTTPS address or search term") else {
-                        a.prefs.edit().putString("server",server.trim()).apply()
-                        a.startActivity(Intent(a,ProxyActivity::class.java).putExtra("server",server.trim()).putExtra("page",target))
-                        a.panel=null
-                    }
-                },modifier=Modifier.fillMaxWidth().height(50.dp),enabled=Policy.proxy(server)!=null) {
-                    Text("Open through proxy")
+                    label={Text("Host and port")},placeholder={Text("proxy.example.org:8080")},
+                    isError=server.isNotBlank() && Policy.proxy(server)==null)
+                Text(if (server.isNotBlank() && Policy.proxy(server)==null)
+                    "Enter host:port without a password or path." else
+                    "Search alone won’t change your region. This tab needs your own proxy server. Some sites still restrict access.",
+                    color=Silver,fontSize=14.sp,lineHeight=20.sp,modifier=Modifier.padding(vertical=14.dp))
+                Action(if(query.isBlank()) "Google via proxy" else "Open via proxy",Icons.Rounded.Public,
+                    Modifier.fillMaxWidth(),enabled=Policy.proxy(server)!=null) {a.launchProxy(query,server)}
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick={a.go(query.ifBlank { Policy.google },true)},
+                    modifier=Modifier.fillMaxWidth().height(50.dp)) {
+                    Text(if(query.isBlank())"Google without proxy" else "Open without proxy")
                 }
             }
             Panel.SHORTCUT -> {
@@ -210,20 +205,33 @@ fun credits(a: BrowserActivity) {
             Text("Checking this page…",modifier=Modifier.padding(vertical=14.dp))
         } else {
             Text(when {
-                yt -> "YouTube has not offered a direct file. For offline viewing, use Download in YouTube when available."
+                yt && p.siteAction -> "YouTube offers offline viewing for this page. It manages the saved copy inside YouTube."
+                yt -> "No complete MP4 or audio file is available here. For offline viewing, check Download in YouTube. For your own uploads, use Save to device in YouTube Studio."
                 items.isNotEmpty() -> "This player uses separate DASH tracks. Secure can save direct files and compatible HLS videos."
                 p.hasPlayer -> "A player is visible, but the site has not offered a complete media file."
-                else -> "No media link found yet. Tap the red arrow again when a video appears."
+                else -> "No media found. Start the video, then check again or paste a direct file link."
             },color=Silver,fontSize=15.sp,lineHeight=22.sp)
             Spacer(Modifier.height(16.dp))
-            if (yt && a.normal) {
+            if (yt && p.siteAction) {
+                Action("Download in YouTube",Icons.Rounded.SmartDisplay,Modifier.fillMaxWidth()) { a.siteDownload(p) }
+            } else if (yt && a.normal) {
                 Action("Open in YouTube",Icons.Rounded.SmartDisplay,Modifier.fillMaxWidth()) {
                     val open=Intent(Intent.ACTION_VIEW,Uri.parse(p.url)).setPackage("com.google.android.youtube")
                     runCatching { a.startActivity(open); a.panel=null }.onFailure { a.say("YouTube app unavailable") }
                 }
-                Spacer(Modifier.height(8.dp))
+                Entry(Icons.Rounded.VideoLibrary,"My uploads","Open YouTube Studio") {
+                    val open=Intent(Intent.ACTION_VIEW,Uri.parse("https://studio.youtube.com/")).setPackage("com.google.android.apps.youtube.creator")
+                    runCatching { a.startActivity(open);a.panel=null }.onFailure { a.go("https://studio.youtube.com/",true) }
+                }
             }
             OutlinedButton(onClick={a.scan(p,true)},modifier=Modifier.fillMaxWidth()) { Text("Check again") }
+        }
+        if(!p.scanning)Entry(Icons.Rounded.ContentPaste,"Paste a direct file link","HTTPS video, audio or HLS") {
+            val clip=a.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+            val s=if(clip!=null && clip.itemCount>0)clip.getItemAt(0)?.text?.toString().orEmpty().trim() else ""
+            val item=Policy.media(s)
+            if(item==null || !item.savable)a.say("Copy a direct HTTPS media link first")
+            else { a.go(item.url,true);a.current?.takeIf{it!==p}?.let{a.showMedia(it)} }
         }
         TextButton(onClick={a.panel=Panel.DOWNLOADS}) { Text("My downloads") }
         return
@@ -234,18 +242,24 @@ fun credits(a: BrowserActivity) {
                 permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             Transfers.add(a,p,selected,asMp3)
         }
+        val paired=selected.companionAudio.isNotBlank()
+        val subtitle=listOf(selected.ext.uppercase(),selected.detail,if(paired)"Audio included" else "").filter{it.isNotBlank()}.joinToString(" · ")
+        Text(subtitle,color=accent,fontSize=14.sp,fontWeight=FontWeight.Medium,modifier=Modifier.padding(bottom=9.dp))
         Row(Modifier.fillMaxWidth().padding(top=6.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            Action("Download",Icons.Rounded.FileDownload,Modifier.weight(1.6f)) { start(false) }
+            Action(if(selected.audio)"Save audio" else "Save video",Icons.Rounded.FileDownload,Modifier.weight(1.6f)) { start(false) }
             if (selected.ext!="mp3") OutlinedButton(onClick={start(true)},modifier=Modifier.height(50.dp).weight(1f),
                 shape=RoundedCornerShape(16.dp)) { Text("MP3") }
         }
-        TextButton(onClick={
-            a.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Media link",selected.url))
-            a.say("Link copied")
-        }) { Text("Copy direct link") }
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            TextButton(onClick={a.panel=Panel.DOWNLOADS}) { Text("My downloads") }
+            if(!paired)TextButton(onClick={
+                a.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Media link",selected.url))
+                a.say("Link copied")
+            }) { Text("Copy direct link") }
+        }
         Text(if(selected.list) "Clear HLS only. Saved as TS or MP4. A paused HLS file restarts." else "Save only media you have permission to download.",color=Silver,fontSize=12.sp)
     }
-    Caption("Choose a file")
+    Caption(if (direct.size>1) "Quality and format" else "Source")
     direct.forEachIndexed { index, m ->
         Row(Modifier.fillMaxWidth().padding(bottom=8.dp).clip(Round)
             .background(if (m==selected) accent.copy(.11f) else Surface2).clickable { url=m.url }
@@ -253,17 +267,18 @@ fun credits(a: BrowserActivity) {
             Icon(if (m.audio) Icons.Rounded.MusicNote else Icons.Rounded.Movie,null,tint=accent)
             Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
                 Text(if(m.list)"HLS video · best available" else m.ext.uppercase()+"   "+m.detail.ifEmpty { "Source " + (index+1) },fontWeight=FontWeight.SemiBold)
-                Text(Uri.parse(m.url).host.orEmpty(),color=Silver,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(if(m.companionAudio.isNotBlank()) "Video + audio · MP4" else Uri.parse(m.url).host.orEmpty(),color=Silver,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
             RadioButton(m==selected,onClick={url=m.url})
         }
     }
+    if(p.siteAction)Entry(Icons.Rounded.SmartDisplay,"YouTube offline","Use the site’s Download option") { a.siteDownload(p) }
 }
 
 @Composable private fun Downloads(a: BrowserActivity) {
     var removing by remember { mutableStateOf<JobInfo?>(null) }
     Column {
-        Heading("Downloads", if(Transfers.rows.isEmpty())"Use the download arrow on a page with a direct media file." else "On this phone · Downloads/Secure")
+        Heading("Downloads", if(Transfers.rows.isEmpty())"Tap Download at the bottom of a video page." else "On this phone · Downloads/Secure")
         LazyColumn(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             items(Transfers.rows,key={it.id}) { j ->
                 Column(Modifier.fillMaxWidth().clip(Round).background(Surface2).padding(14.dp)) {

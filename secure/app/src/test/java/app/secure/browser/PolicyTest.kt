@@ -43,6 +43,29 @@ class PolicyTest {
             "https://cdn.example/segment_190.mp4","https://cdn.example/init.mp4",
             "https://cdn.example/chunk.m4s","https://cdn.example/n.mp4?bytestart=2&byteend=4").forEach { assertNull(Policy.media(it)) }
     }
+    @Test fun watchFilesAreBoundToCurrentVideo() {
+        val id="abcDE012345"
+        val page="https://m.youtube.com/watch?v=$id"
+        val link="https://cdn.googlevideo.com/videoplayback?mime=video%2Fmp4&sig=unchanged%2Btest"
+        val audio="https://cdn.googlevideo.com/videoplayback?mime=audio%2Fmp4"
+        fun file(url:String, current:String=page)=Policy.watchFile(current,id,url,"video/mp4; codecs=avc1","combined","","1080p")
+        assertEquals(link,file(link)?.url)
+        assertEquals(link,file(link,"https://www.youtube.com/shorts/$id")?.url)
+        assertEquals(audio,Policy.watchFile(page,id,link,"video/mp4","pair",audio,"")?.companionAudio)
+        assertNull(file(link,"https://m.youtube.com/watch?v=aaaabbbbccc"))
+        assertNull(file(link,"https://m.youtube.com.fake.test/watch?v=$id"))
+        assertNull(Policy.media(link))
+        assertNull(Policy.watchFile(page,id,link,"video/mp4","pair",link,""))
+        listOf("&range=0-100","&sq=3","&ump=1","&s=protected","&drm=1").forEach{assertNull(file(link+it))}
+        assertNull(file(link.replace("googlevideo.com","googlevideo.com.fake.test")))
+        assertFalse(Policy.theaterPage("https://m.youtube.com/"))
+        assertTrue(Policy.theaterPage(page))
+    }
+    @Test fun recognizesOnlyExplicitProxyInputs(){
+        assertEquals("http://server.example:8080",Policy.proxy("http://server.example:8080/"))
+        assertNull(Policy.proxy("http://me:secret@server.example:8080"))
+        assertNull(Policy.proxy("http://server.example:8080/anything"))
+    }
     @Test fun fileNamesStayLocal() {
         val name=Policy.fileName("../2026/मराठी  a\\b? #.mp4")
         assertFalse('/' in name || '\\' in name)
@@ -80,6 +103,21 @@ class TransferTest {
     @Test fun serverIgnoringRangesUsesOneResponse()=inDir { dir ->
         val hits=AtomicInteger()
         assertArrayEquals(bytes,get(client { hits.incrementAndGet(); whole() },dir))
+        assertEquals(1,hits.get())
+    }
+    @Test fun rejectedProbeCanUseOrdinaryFile()=inDir { dir ->
+        val hits=AtomicInteger()
+        val h=client { range ->
+            hits.incrementAndGet()
+            if(range!=null)whole().code(416) else whole()
+        }
+        assertArrayEquals(bytes,get(h,dir))
+        assertEquals(2,hits.get())
+    }
+    @Test fun neverRetriesForbiddenAsAnotherRequest()=inDir { dir ->
+        val hits=AtomicInteger()
+        val h=client { hits.incrementAndGet();whole().code(403) }
+        assertThrows(IOException::class.java){ get(h,dir) }
         assertEquals(1,hits.get())
     }
     @Test fun wrongRangeRestartsSafely()=inDir { dir ->

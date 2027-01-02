@@ -40,6 +40,7 @@ object GeckoEngine {
                     .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY).build())
                 .remoteDebuggingEnabled(false).build()
             runtime=GeckoRuntime.create(context.applicationContext,settings)
+            runtime.warmUp()
             context.getSharedPreferences("browser_NORMAL",0).edit().putBoolean("geckoUsed",true).apply()
             val controller=runtime.webExtensionController
             controller.ensureBuiltIn("resource://android/assets/ublock/","uBlock0@raymondhill.net").accept({ blocker ->
@@ -140,7 +141,14 @@ class GeckoTab(private val a:BrowserActivity) {
         if(initialized)session.userAgent.accept{if(it!=null)ua=it}
         reload()
     }
-    fun scan(){ link?.postMessage(JSONObject().put("scan",true)) }
+    fun siteDownload(url:String){
+        if(link==null)return a.say("The tab is still loading")
+        runCatching { link?.postMessage(JSONObject().put("downloadAt",url)) }
+            .onFailure { a.say("Check the page again") }
+    }
+    fun scan(id:Int=page.scanId){
+        runCatching { link?.postMessage(JSONObject().put("scan",true).put("scanId",id)) }
+    }
     fun destroy() {
         destroyed=true
         link?.disconnect()
@@ -191,12 +199,24 @@ class GeckoTab(private val a:BrowserActivity) {
         override fun onPortMessage(message:Any,port:WebExtension.Port) {
             if(destroyed || link!==port || message !is JSONObject)return
             val url=Policy.https(message.optString("url")) ?: return
-            if(url.substringBefore('#')!=page.origin.substringBefore('#'))return
+            if(message.has("playing")){
+                page.playback(url,message.optBoolean("playing"))
+                return
+            }
+            if(message.has("opened")){
+                if(!message.optBoolean("opened"))a.say("Reopen the video to check available downloads")
+                return
+            }
+            val sameItem=Policy.videoId(url)?.let{it==Policy.videoId(page.origin)}==true
+            if(!sameItem && url.substringBefore('#')!=page.origin.substringBefore('#'))return
+            val scanId=message.optInt("scanId")
+            if(scanId!=0 && scanId!=page.scanId)return
             val entries=message.optJSONArray("sources") ?: return
-            val result=runCatching { Discovery.decode(entries.toString()) }.getOrNull() ?: return
-            page.scanning=false
+            val result=runCatching { Discovery.decode(entries.toString(),page.origin) }.getOrNull() ?: return
+            if(scanId!=0)page.scanning=false
             page.hasPlayer=result.hasPlayer
-            result.files.forEach(page::add)
+            page.siteAction=result.siteAction
+            page.acceptSources(result.files,scanId!=0)
         }
     }
     private fun navigation() {

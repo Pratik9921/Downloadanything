@@ -29,6 +29,11 @@ class RangeFile(private val client: OkHttpClient, private val url: String, priva
         if (a != null) builder.header("Range","bytes=$a-$b")
         if (validator.isNotBlank() && a != null) builder.header("If-Range",validator)
         val response = client.newCall(builder.build()).execute()
+        if (a==0L && b==0L && response.code in setOf(400,405,416,501)) {
+            // Some public file hosts reject a range probe but allow an ordinary GET.
+            response.close()
+            return fetch()
+        }
         if (response.request.url.isHttps && response.isSuccessful) {
             val mime = response.header("Content-Type").orEmpty().substringBefore(';').lowercase()
             if (!mime.startsWith("text/") && !mime.contains("json") && !mime.contains("mpegurl") &&
