@@ -36,6 +36,23 @@ class FileCheck : Instrumentation() {
         uiAutomation.executeShellCommand("am start -W -f 0x20020000 -n "+component)
             .let { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { stream->stream.readBytes() } }
     }
+    private fun tap(view:android.view.View) {
+        val xy=IntArray(2)
+        runOnMainSync {
+            view.getLocationOnScreen(xy)
+            xy[0]+=view.width/2
+            xy[1]+=view.height/2
+        }
+        val now=android.os.SystemClock.uptimeMillis()
+        for(action in listOf(android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_UP)){
+            val touch=android.view.MotionEvent.obtain(now,android.os.SystemClock.uptimeMillis(),action,
+                xy[0].toFloat(),xy[1].toFloat(),0)
+            touch.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+            sendPointerSync(touch)
+            touch.recycle()
+            Thread.sleep(80)
+        }
+    }
     private fun geckoCheck(a:MainActivity) {
         val video=context.assets.open("loop.webm").use { android.util.Base64.encodeToString(it.readBytes(),android.util.Base64.NO_WRAP) }
         val html="""<html><head><meta name="viewport" content="width=device-width"><title>ready</title></head>
@@ -62,21 +79,7 @@ class FileCheck : Instrumentation() {
         }
         awaitUi("Local Gecko player"){(p.title=="ready" || p.title.startsWith("time")) && tab.widget.width>0}
         Thread.sleep(650)
-        val xy=IntArray(2)
-        runOnMainSync {
-            tab.widget.getLocationOnScreen(xy)
-            xy[0]+=tab.widget.width/2
-            xy[1]+=tab.widget.height/2
-        }
-        val now=android.os.SystemClock.uptimeMillis()
-        for(action in listOf(android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_UP)){
-            val touch=android.view.MotionEvent.obtain(now,android.os.SystemClock.uptimeMillis(),action,
-                xy[0].toFloat(),xy[1].toFloat(),0)
-            touch.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
-            sendPointerSync(touch)
-            touch.recycle()
-            Thread.sleep(80)
-        }
+        tap(tab.widget)
         fun elapsed()=p.title.removePrefix("time").toIntOrNull()?:0
         try { awaitUi("Gecko media session"){ p.audible && elapsed()>400 } }
         catch (failure:Throwable){ error("Gecko did not start, title="+p.title.take(40)+", playing="+p.audible) }
@@ -91,15 +94,21 @@ class FileCheck : Instrumentation() {
         runOnMainSync { p.pauseMedia() }
     }
     /** Supply a local video and an extensionless download button, with the network disabled. */
-    private fun browserCheck(clip:File){
+    private fun browserCheck(){
         val prefs=targetContext.getSharedPreferences("browser_NORMAL",Context.MODE_PRIVATE)
         prefs.edit().putBoolean("light",true).commit()
         val intent=Intent(targetContext,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val a=startActivitySync(intent) as MainActivity
         try {
             awaitUi("Browser startup"){ a.ready && a.hasWindowFocus() }
-            val data=android.util.Base64.encodeToString(clip.readBytes(),android.util.Base64.NO_WRAP)
-            val html="""<html><body><video loop playsinline autoplay src="data:video/mp4;base64,$data"></video>
+            if(gecko){
+                geckoCheck(a)
+                return
+            }
+            val data=context.assets.open("loop.webm").use { android.util.Base64.encodeToString(it.readBytes(),android.util.Base64.NO_WRAP) }
+            val html="""<html><head><meta name="viewport" content="width=device-width"></head>
+                <body style="margin:0" onclick="document.querySelector('video').play()">
+                <video loop playsinline style="width:100vw;height:95vh" src="data:video/webm;base64,$data"></video>
                 <a href="https://fixture.test/export" download="saved.mp4">Save</a></body></html>"""
             lateinit var p:Page
             lateinit var w:WebView
@@ -108,7 +117,7 @@ class FileCheck : Instrumentation() {
                 w=WebView(a)
                 w.settings.javaScriptEnabled=true
                 w.settings.blockNetworkLoads=true
-                w.settings.mediaPlaybackRequiresUserGesture=false
+                w.settings.mediaPlaybackRequiresUserGesture=true
                 p=Page(w)
                 a.pages.add(p)
                 a.select(p)
@@ -121,15 +130,19 @@ class FileCheck : Instrumentation() {
             awaitUi("Download sheet did not detect the file"){ !p.scanning && p.media.any { it.url=="https://fixture.test/export" && it.ext=="mp4" } }
             runOnMainSync { a.panel=null }
             val media="document.querySelector('video')"
-            js(w,"window.ticks=0;$media.ontimeupdate=()=>window.ticks++;$media.play();true")
+            awaitUi("Player focus"){a.hasWindowFocus() && w.width>0}
+            Thread.sleep(450)
+            tap(w)
             Thread.sleep(1200)
             check(js(w,"!$media.paused")=="true"){"Local player not ready"}
             runOnMainSync { check(a.moveTaskToBack(true)) }
             awaitUi("Activity did not stop"){ !a.hasWindowFocus() && p.audible }
             Thread.sleep(850)
-            val before=js(w,"window.ticks").toInt()
+            val before=js(w,"$media.currentTime").toDouble()
             Thread.sleep(1800)
-            check(js(w,"window.ticks").toInt()>before && js(w,"!$media.paused")=="true"){"Background player stalled"}
+            val after=js(w,"$media.currentTime").toDouble()
+            val paused=js(w,"$media.paused")
+            check(after>before+1.0 && paused=="false"){"WebView stalled from $before to $after, paused $paused, reported audible "+p.audible}
             runOnMainSync {
                 val bundle=Bundle()
                 a.saveTabs(bundle)
@@ -139,20 +152,30 @@ class FileCheck : Instrumentation() {
             }
             returnToBrowser()
             awaitUi("Return to the playing tab"){ a.hasWindowFocus() && a.current===p }
-            check(js(w,"window.ticks").toInt()>=before){"Page reloaded on return"}
+            check(js(w,"$media.currentTime").toDouble()>=before){"Page reloaded on return"}
             runOnMainSync { p.pauseMedia() }
             check(js(w,"$media.paused")=="true")
-            sendStatus(0,Bundle().apply{putString("stream","PASS: WebView file detection, Home, background playback and return")})
-            geckoCheck(a)
+
         } finally {
             runOnMainSync { a.finish() }
             prefs.edit().remove("light").commit()
         }
     }
-    override fun onCreate(arguments:Bundle?) { super.onCreate(arguments); start() }
+    private var gecko=false
+    override fun onCreate(arguments:Bundle?) {
+        super.onCreate(arguments)
+        gecko=arguments?.getString("engine")=="gecko"
+        start()
+    }
     override fun onStart(){
         val results=Bundle()
         try {
+            if(gecko){
+                browserCheck()
+                results.putString("stream","PASS: GeckoView Home, background playback and return")
+                finish(Activity.RESULT_OK,results)
+                return
+            }
             val folder=File(targetContext.cacheDir,"filecheck").apply { mkdirs() }
             val client=OkHttpClient.Builder().addInterceptor { chain ->
                 val request=chain.request()
@@ -167,7 +190,7 @@ class FileCheck : Instrumentation() {
             val video=get("picture.mp4")
             val audio=get("sound.m4a")
             val merged=TrackJoin.mp4(video,audio,File(folder,"merged.mp4")){false}
-            browserCheck(merged)
+            browserCheck()
             val saved=targetContext.saveToPhone("Secure-test.mp4","video/mp4"){out->merged.inputStream().use{it.copyTo(out)}}
             val reader=MediaExtractor()
             try {
@@ -185,7 +208,7 @@ class FileCheck : Instrumentation() {
                 targetContext.contentResolver.delete(saved,null,null)
                 folder.deleteRecursively()
             }
-            results.putString("stream","PASS: saved and reopened the MP4 with AVC and AAC. File discovery, WebView and GeckoView background playback and return verified.")
+            results.putString("stream","PASS: saved and reopened the MP4 with AVC and AAC. File discovery, WebView background playback and return verified.")
             finish(Activity.RESULT_OK,results)
         }catch(e:Throwable){
             results.putString("stream",e.stackTraceToString())

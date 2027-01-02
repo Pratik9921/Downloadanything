@@ -163,6 +163,9 @@ open class BrowserActivity : ComponentActivity() {
     private var profile: String? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var resumed = false
+    private var stopped=false
+    private var webRead=0
+    private var webPending=false
     private var savedTabs:Bundle?=null
     private var launchUrl: String? = null
     val canSave get() = mode != Mode.PRIVATE
@@ -295,6 +298,9 @@ open class BrowserActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        stopped=false
+        webRead++
+        webPending=false
         resumed = true
         if(normal)current?.let { PlaybackService.release(this,it) }
         current?.awake(true)
@@ -308,21 +314,41 @@ open class BrowserActivity : ComponentActivity() {
     private fun webCheckpoint(p:Page) {
         if(!normal || p.engine!=null || Discovery.tab.isEmpty())return
         val at=p.url
+        val request=++webRead
+        webPending=true
         p.view.evaluateJavascript(Discovery.tab+"()") { raw ->
+            if(request!=webRead)return@evaluateJavascript
+            webPending=false
             if(current!==p || p.url!=at || isDestroyed || resumed)return@evaluateJavascript
-            val state=runCatching { JSONArray(raw) }.getOrNull() ?: return@evaluateJavascript
-            p.checkpoint(state)
-            audioChanged(p,state.optBoolean(2))
+            val state=runCatching { JSONArray(raw) }.getOrNull()
+            if(state!=null)p.checkpoint(state)
+            audioChanged(p,state?.optBoolean(2)==true)
             if(p.audible && background) {
                 if(!PlaybackService.keep(this,p))p.pauseMedia()
                 // WebView has no Gecko media session delegate. Only check while a
                 // background sound is active, so the service can stop when it ends.
                 else lifecycleScope.launch {
                     delay(4000)
-                    if(!resumed && current===p && p.audible && p.url==at)webCheckpoint(p)
+                    if(request==webRead && !resumed && current===p && p.audible && p.url==at)webCheckpoint(p)
                 }
             }
+            if(stopped && !p.audible)p.awake(false)
         }
+    }
+    override fun onUserLeaveHint() {
+        // Ask while the page is still visible. onStop can otherwise race the
+        // WebView callback and pause a video before we know it has sound.
+        if(normal && background)current?.takeIf{it.engine==null && Discovery.tab.isNotEmpty()}?.let { p ->
+            val at=p.url
+            val request=webRead
+            p.view.evaluateJavascript(Discovery.tab+"()"){ raw->
+                if(!resumed || request!=webRead || isDestroyed || current!==p || p.url!=at)return@evaluateJavascript
+                val state=runCatching{JSONArray(raw)}.getOrNull() ?: return@evaluateJavascript
+                p.checkpoint(state)
+                audioChanged(p,state.optBoolean(2))
+            }
+        }
+        super.onUserLeaveHint()
     }
     override fun onPause() {
         resumed = false
@@ -333,12 +359,14 @@ open class BrowserActivity : ComponentActivity() {
         super.onPause()
     }
     override fun onStop() {
+        stopped=true
         current?.let {
-            if(!background || isFinishing || !it.audible) {
+            val awaitingAudio=it.engine==null && webPending && background && !isFinishing
+            if(!background || isFinishing || (!it.audible && !awaitingAudio)) {
                 it.pauseMedia()
                 if(normal)PlaybackService.release(this,it)
             }
-            if(it.engine!=null || !it.audible)it.awake(false)
+            if(!awaitingAudio && (it.engine!=null || !it.audible))it.awake(false)
         }
         super.onStop()
     }
