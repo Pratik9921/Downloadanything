@@ -61,7 +61,7 @@ dependencies {
 
 // Opt in to the Android framework test and screenshot on a host without KVM.
 if (project.hasProperty("uiChecks")) {
-    android.sourceSets.test.java.srcDirs += ['src/uiChecks/java']
+    android.sourceSets.test.kotlin.srcDir('src/uiChecks/java')
     android.testOptions.unitTests.includeAndroidResources = true
     dependencies { testImplementation 'org.robolectric:robolectric:4.14.1' }
     tasks.withType(Test).configureEach {

@@ -7,17 +7,25 @@ if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
 fi
 image='system-images;android-34;google_apis;x86_64'
 sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "emulator" "$image"
-echo no | avdmanager create avd --name SecureCheck --package "$image" --force
+export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | avdmanager create avd --name SecureCheck --package "$image" --path "$ANDROID_AVD_HOME/SecureCheck.avd" --force
+# Some command-line tools write the pointer under ~/.config instead of ~/.android.
+test -s "$ANDROID_AVD_HOME/SecureCheck.avd/config.ini"
+printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-34\n' "$ANDROID_AVD_HOME/SecureCheck.avd" > "$ANDROID_AVD_HOME/SecureCheck.ini"
+emulator -list-avds | grep -Fx SecureCheck
 adb start-server
 emulator -avd SecureCheck -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -no-metrics -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
-gradle -Pabi=x86_64 :app:assembleDebug
 for i in {1..90}; do
   if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
   kill -0 "$pid" || { tail -30 "$RUNNER_TEMP/emulator.log"; exit 1; }
   sleep 2
 done
+adb shell settings put system screen_off_timeout 1200000
+adb shell svc power stayon true
+gradle -Pabi=x86_64 :app:assembleDebug
 adb shell input keyevent 82
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb logcat -c
@@ -27,7 +35,11 @@ for i in {1..40}; do
     sleep 5
     adb shell pidof app.secure.browser.origin
     adb shell uiautomator dump /sdcard/view.xml >/dev/null
-    adb shell cat /sdcard/view.xml | grep -E -o 'Check for downloadable video|Download media, [0-9]+ available|Page unavailable' | head -1
+    adb shell cat /sdcard/view.xml > "$RUNNER_TEMP/view.xml"
+    grep -E -o 'Check for downloadable video|Download media, [0-9]+ available|Page unavailable' "$RUNNER_TEMP/view.xml" || {
+      grep -oE '(content-desc|text)="[^"]+"' "$RUNNER_TEMP/view.xml" | cut -c1-96
+      break
+    }
     exit 0
   fi
   sleep 2
