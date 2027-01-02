@@ -1,6 +1,6 @@
 # Secure 8.3 preview
 
-Secure is an Android 10+ video browser. The app installs alongside LocalClip and Secure 8.1 with the application ID **app.secure.browser.origin**. Bookmarks, settings, cookies and folder permissions are separate. An 8.3 APK can update 8.2 in place when signed with the same key. The repository's original src, build.sh, manifest and tests are retained for the 7.2 build and do not run inside Secure.
+Secure is an Android 10+ video browser. The app installs alongside LocalClip and Secure 8.1 with the application ID **app.secure.browser.origin**. Bookmarks, settings, cookies and folder permissions are separate. The standalone 8.3 preview uses **app.secure.browser.origin.preview83**. Keep 8.2 installed to retain its logins and bookmarks. Only a build with the original package name and signing key can update 8.2 in place. The repository's original src, build.sh, manifest and tests are retained for the 7.2 build and do not run inside Secure.
 
 ## Try it
 
@@ -38,7 +38,7 @@ Linux x86-64, JDK 17, Gradle 9.9.4, Android SDK 37.2 with build tools 37.0.0, Py
 
 Gradle runs scripts/extension.py to verify the pinned Mozilla archive by SHA-256 and unpack uBlock Origin with its original sources and license. Use -Pabi=arm64-v8a to build a smaller ARM64 APK. The default build includes both ARM targets. There is no need to install Firefox separately.
 
-To use your own signing identity set SECURE_KEYSTORE to an absolute path and provide SECURE_STORE_PASS, SECURE_ALIAS and SECURE_KEY_PASS in the environment. CI uses SECURE_KEYSTORE_BASE64 for the encoded keystore. Without signing secrets it produces test builds with a temporary debug identity. Different signing identities cannot update one another. Keep production signing keys outside source control.
+To use your own signing identity set SECURE_KEYSTORE to an absolute path and provide SECURE_STORE_PASS, SECURE_ALIAS and SECURE_KEY_PASS in the environment. CI uses SECURE_KEYSTORE_BASE64 for the encoded keystore. Without signing secrets, CI builds an ARM64 preview with a temporary debug identity and a separate package using -PstandalonePreview -Pabi=arm64-v8a. Different signing identities cannot update one another. Keep production signing keys outside source control.
 
 The app packages the network rules generated at build time. The Rust builder tests serialization and request matching before packaging. The JVM tests cover URL validation, filtering of media candidates, HTTP range responses, local progress restoration, changed resources and fallback behavior. Live site compatibility, download throughput, large files and OEM storage behavior require tests on real devices.
 

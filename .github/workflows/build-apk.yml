@@ -53,16 +53,18 @@ jobs:
           SECURE_STORE_PASS: ${{ secrets.SECURE_STORE_PASS }}
           SECURE_KEY_PASS: ${{ secrets.SECURE_KEY_PASS }}
         run: |
+          build_options=()
           if [[ -n "$KEY_B64" ]]; then
             export SECURE_KEYSTORE="$RUNNER_TEMP/secure.p12"
             umask 077
             trap 'rm -f "$SECURE_KEYSTORE"' EXIT
             printf '%s' "$KEY_B64" | base64 -d > "$SECURE_KEYSTORE"
           else
-            echo "::warning::Preview signature only. CI uploads use a temporary signing key."
+            build_options=(-PstandalonePreview -Pabi=arm64-v8a)
+            echo "::warning::Standalone ARM64 preview signed with this runner's temporary key."
           fi
           unset KEY_B64
-          gradle :app:assembleRelease
+          gradle "${build_options[@]}" :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk Secure-8.3-preview.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs Secure-8.3-preview.apk
           sha256sum Secure-8.3-preview.apk > SHA256SUMS

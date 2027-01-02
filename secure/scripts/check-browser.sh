@@ -30,18 +30,18 @@ if ! command -v ffmpeg >/dev/null; then
   sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
 fi
 bash scripts/test-clips.sh
-gradle -Pabi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
+gradle -PstandalonePreview -Pabi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
 adb shell input keyevent 82
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell am instrument -w app.secure.browser.origin.test/app.secure.browser.FileCheck | tee "$RUNNER_TEMP/media.txt"
+adb shell am instrument -w app.secure.browser.origin.preview83.test/app.secure.browser.FileCheck | tee "$RUNNER_TEMP/media.txt"
 grep -F 'PASS: saved and reopened' "$RUNNER_TEMP/media.txt"
 adb logcat -c
-adb shell am start -W -a android.intent.action.VIEW -d https://example.org/ -n app.secure.browser.origin/app.secure.browser.MainActivity
+adb shell am start -W -a android.intent.action.VIEW -d https://example.org/ -n app.secure.browser.origin.preview83/app.secure.browser.MainActivity
 for i in {1..40}; do
   if adb logcat -d -s Secure:I | grep -F 'uBlock Origin and media controls ready'; then
     sleep 5
-    adb shell pidof app.secure.browser.origin
+    adb shell pidof app.secure.browser.origin.preview83
     adb shell uiautomator dump /sdcard/view.xml >/dev/null
     adb shell cat /sdcard/view.xml > "$RUNNER_TEMP/view.xml"
     grep -o 'text="Download"' "$RUNNER_TEMP/view.xml" || {

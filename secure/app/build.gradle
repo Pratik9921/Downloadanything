@@ -8,6 +8,8 @@ android {
     buildToolsVersion '37.0.0'
     defaultConfig {
         applicationId 'app.secure.browser.origin'
+        // Don't replace an existing installation when a preview uses another signing key.
+        if (project.hasProperty('standalonePreview')) applicationIdSuffix '.preview83'
         minSdk 29
         targetSdk 35
         versionCode 24
