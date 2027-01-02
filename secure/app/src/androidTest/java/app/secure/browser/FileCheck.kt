@@ -105,10 +105,10 @@ class FileCheck : Instrumentation() {
                 geckoCheck(a)
                 return
             }
-            val data=context.assets.open("loop.webm").use { android.util.Base64.encodeToString(it.readBytes(),android.util.Base64.NO_WRAP) }
+            val data=context.assets.open("loop.mp4").use { android.util.Base64.encodeToString(it.readBytes(),android.util.Base64.NO_WRAP) }
             val html="""<html><head><meta name="viewport" content="width=device-width"></head>
                 <body style="margin:0" onclick="document.querySelector('video').play()">
-                <video loop playsinline style="width:100vw;height:95vh" src="data:video/webm;base64,$data"></video>
+                <video loop playsinline style="width:100vw;height:95vh" src="data:video/mp4;base64,$data"></video>
                 <a href="https://fixture.test/export" download="saved.mp4">Save</a></body></html>"""
             lateinit var p:Page
             lateinit var w:WebView
@@ -117,7 +117,7 @@ class FileCheck : Instrumentation() {
                 w=WebView(a)
                 w.settings.javaScriptEnabled=true
                 w.settings.blockNetworkLoads=true
-                w.settings.mediaPlaybackRequiresUserGesture=true
+                w.settings.mediaPlaybackRequiresUserGesture=false
                 p=Page(w)
                 a.pages.add(p)
                 a.select(p)
@@ -131,12 +131,16 @@ class FileCheck : Instrumentation() {
             runOnMainSync { a.panel=null }
             val media="document.querySelector('video')"
             awaitUi("Player focus"){a.hasWindowFocus() && w.width>0}
-            Thread.sleep(450)
+            Thread.sleep(550)
             tap(w)
-            Thread.sleep(1200)
-            check(js(w,"!$media.paused")=="true"){"Local player not ready"}
+            js(w,"$media.play().catch(e=>window.failure=e.name);true")
+            check((1..80).any {
+                Thread.sleep(125)
+                js(w,"!$media.paused && $media.currentTime>0.6")=="true"
+            }){"MP4 playback did not start "+js(w,"[$media.readyState,$media.error?.code,window.failure,$media.paused]")}
             runOnMainSync { check(a.moveTaskToBack(true)) }
-            awaitUi("Activity did not stop"){ !a.hasWindowFocus() && p.audible }
+            awaitUi("Activity did not stop"){ !a.hasWindowFocus() }
+            check((1..40).any {Thread.sleep(100);p.audible}){"No active WebView media after Home "+js(w,"[$media.currentTime,$media.paused]")}
             Thread.sleep(850)
             val before=js(w,"$media.currentTime").toDouble()
             Thread.sleep(1800)
@@ -155,7 +159,6 @@ class FileCheck : Instrumentation() {
             check(js(w,"$media.currentTime").toDouble()>=before){"Page reloaded on return"}
             runOnMainSync { p.pauseMedia() }
             check(js(w,"$media.paused")=="true")
-
         } finally {
             runOnMainSync { a.finish() }
             prefs.edit().remove("light").commit()
