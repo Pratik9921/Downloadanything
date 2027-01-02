@@ -82,7 +82,41 @@ class ExtensionPanel(a:BrowserActivity,val session:GeckoSession=GeckoSession()) 
 
 class GeckoTab(private val a:BrowserActivity) {
     val widget=GeckoView(a)
-    private val session=GeckoSession(GeckoSessionSettings.Builder().suspendMediaWhenInactive(true).build())
+    // A backgrounded activity and a deliberately deselected tab are different.
+    // BrowserActivity pauses the latter explicitly. Sites still see normal visibility events.
+    private val session=GeckoSession(GeckoSessionSettings.Builder().suspendMediaWhenInactive(false).build())
+    private var player:MediaSession?=null
+    private val mediaEvents=object:MediaSession.Delegate {
+        override fun onPlay(session:GeckoSession,mediaSession:MediaSession) {
+            if(destroyed)return
+            player=mediaSession
+            a.audioChanged(page,true)
+        }
+        override fun onPause(session:GeckoSession,mediaSession:MediaSession)=ended(mediaSession)
+        override fun onStop(session:GeckoSession,mediaSession:MediaSession)=ended(mediaSession)
+        override fun onDeactivated(session:GeckoSession,mediaSession:MediaSession)=ended(mediaSession)
+        private fun ended(mediaSession:MediaSession) {
+            if(destroyed || player!==mediaSession)return
+            player=null
+            a.audioChanged(page,false)
+        }
+    }
+    fun pauseMedia(){
+        if(!initialized || destroyed)return
+        runCatching { player?.pause() }
+        runCatching { link?.postMessage(JSONObject().put("pauseAt",page.url)) }
+    }
+    fun checkpoint() {
+        runCatching { link?.postMessage(JSONObject().put("checkpoint",true)) }
+    }
+    private fun restorePoint() {
+        val point=page.resumePoint ?: return
+        val channel=link ?: return
+        if(point.url==page.url && page.progress==100)runCatching {
+            channel.postMessage(JSONObject().put("restoreAt",point.url).put("seconds",point.seconds).put("scroll",point.scroll))
+            page.resumePoint=null
+        }
+    }
     private lateinit var page:Page
     private var destroyed=false
     private var active=false
@@ -104,6 +138,7 @@ class GeckoTab(private val a:BrowserActivity) {
                 if(destroyed)return@launch
                 blocker=pair.blocker
                 navigation()
+                session.mediaSessionDelegate=mediaEvents
                 session.open(GeckoEngine.runtime)
                 session.webExtensionController.setMessageDelegate(pair.controls,messages,"secureVideo")
                 session.webExtensionController.setActionDelegate(pair.blocker,actions)
@@ -151,6 +186,8 @@ class GeckoTab(private val a:BrowserActivity) {
     }
     fun destroy() {
         destroyed=true
+        player=null
+        session.mediaSessionDelegate=null
         link?.disconnect()
         link=null
         widget.releaseSession()
@@ -193,6 +230,7 @@ class GeckoTab(private val a:BrowserActivity) {
                 Policy.https(port.sender.url)==null) { port.disconnect();return }
             link=port
             port.setDelegate(this)
+            restorePoint()
             if(page.scanning)scan()
         }
         override fun onDisconnect(port:WebExtension.Port) { if(link===port)link=null }
@@ -209,14 +247,15 @@ class GeckoTab(private val a:BrowserActivity) {
             }
             val sameItem=Policy.videoId(url)?.let{it==Policy.videoId(page.origin)}==true
             if(!sameItem && url.substringBefore('#')!=page.origin.substringBefore('#'))return
+            message.optJSONArray("checkpoint")?.let {
+                page.checkpoint(it)
+                return
+            }
             val scanId=message.optInt("scanId")
             if(scanId!=0 && scanId!=page.scanId)return
             val entries=message.optJSONArray("sources") ?: return
             val result=runCatching { Discovery.decode(entries.toString(),page.origin) }.getOrNull() ?: return
-            if(scanId!=0)page.scanning=false
-            page.hasPlayer=result.hasPlayer
-            page.siteAction=result.siteAction
-            page.acceptSources(result.files,scanId!=0)
+            page.acceptSources(result,scanId!=0)
         }
     }
     private fun navigation() {
@@ -252,7 +291,10 @@ class GeckoTab(private val a:BrowserActivity) {
             override fun onProgressChange(session:GeckoSession,progress:Int) {if(progress-page.progress>=5)page.progress=progress}
             override fun onPageStop(session:GeckoSession,success:Boolean) {
                 page.progress=100
-                if(!destroyed && success)a.recordHistory(page,page.url)
+                if(!destroyed && success){
+                    a.recordHistory(page,page.url)
+                    restorePoint()
+                }
             }
         }
         session.contentDelegate=object:GeckoSession.ContentDelegate {

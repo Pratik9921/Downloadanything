@@ -34,6 +34,16 @@ class Page(val surface: View, val engine: GeckoTab? = null) {
     var engineError by mutableStateOf(false)
     var immersive by mutableStateOf(false)
     var playing by mutableStateOf(false)
+    var audible=false
+    var position=0
+    var scroll=0
+    var deferred=false
+    var resumePoint:TabState?=null
+    fun pauseMedia(){
+        audible=false
+        if(engine!=null)engine.pauseMedia()
+        else if(Discovery.tab.isNotEmpty())view.evaluateJavascript(Discovery.tab+"('pause')",null)
+    }
     var toolbarPinned by mutableStateOf(false)
     val collapsed get() = playing && !toolbarPinned && !desktop && !failure && Policy.theaterPage(url)
     fun playback(at:String,active:Boolean) {
@@ -56,6 +66,7 @@ class Page(val surface: View, val engine: GeckoTab? = null) {
     var playbackBridge=false
     var siteAction by mutableStateOf(false)
     var scanning by mutableStateOf(false)
+    var scanIssue by mutableStateOf<Discovery.Issue?>(null)
     var scanId=0
     var startScript: ScriptHandler?=null
     var startHost=""
@@ -85,11 +96,15 @@ class Page(val surface: View, val engine: GeckoTab? = null) {
         } else if (media.size < 24) media.add(item)
         else if (item.detail.startsWith("Playing")) media[media.lastIndex]=item
     }
-    fun acceptSources(files:List<Media>,explicit:Boolean){
+    fun acceptSources(result:Discovery.Found,explicit:Boolean){
+        if(explicit)scanning=false
+        hasPlayer=result.hasPlayer
+        siteAction=result.siteAction
+        if(explicit)scanIssue=result.issue
         if(explicit && Policy.theaterPage(origin)){
             media.clear()
         }
-        files.forEach(::add)
+        result.files.forEach(::add)
     }
     fun destroy() {
         (surface.parent as? ViewGroup)?.removeView(surface)
@@ -112,6 +127,12 @@ open class BrowserActivity : ComponentActivity() {
     var panel by mutableStateOf<Panel?>(null)
     var extension by mutableStateOf<ExtensionPanel?>(null)
     var light by mutableStateOf(false)
+    var background by mutableStateOf(true)
+        private set
+    fun allowBackground(enabled:Boolean) {
+        background=enabled && normal
+        prefs.edit().putBoolean("background",background).apply()
+    }
     fun useLight(value:Boolean) {
         light=value
         prefs.edit().putBoolean("light",value).apply()
@@ -142,6 +163,7 @@ open class BrowserActivity : ComponentActivity() {
     private var profile: String? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var resumed = false
+    private var savedTabs:Bundle?=null
     private var launchUrl: String? = null
     val canSave get() = mode != Mode.PRIVATE
     val proxyServer get() = if(proxy) intent.getStringExtra("server").orEmpty().trim() else ""
@@ -180,6 +202,8 @@ open class BrowserActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (!normal) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         light=!normal || prefs.getBoolean("light",false)
+        background=normal && prefs.getBoolean("background",true)
+        if(normal)savedTabs=state?.getBundle("normalTabs")
         restore("saved", saved)
         restore("history", history)
         restore("dials",dials)
@@ -192,7 +216,7 @@ open class BrowserActivity : ComponentActivity() {
         if (canSave && intent.action == "app.secure.browser.DOWNLOADS") panel=Panel.DOWNLOADS
         setContent { SecureBrowser(this) }
         launchUrl = when {
-            normal -> readLink(intent)
+            normal -> if(savedTabs==null)readLink(intent) else null
             proxy -> intent.getStringExtra("page")?.let(Policy::https) ?: if (intent.action==null) Policy.google else null
             else -> null
         }
@@ -239,6 +263,21 @@ open class BrowserActivity : ComponentActivity() {
     private fun activate() {
         if (!ready) {
             ready = true
+            savedTabs?.let { state ->
+                savedTabs=null
+                for(i in 0 until state.getInt("count").coerceIn(0,10)) {
+                    val point=state.getBundle("tab$i")?.let { TabState.read(it) } ?: continue
+                    val p=newPage(point.gecko)
+                    p.deferred=true
+                    p.url=point.url
+                    p.origin=point.url
+                    p.position=point.seconds
+                    p.scroll=point.scroll
+                    p.resumePoint=point
+                    pages.add(p)
+                }
+                pages.getOrNull(state.getInt("selected",-1))?.let(::select)
+            }
             launchUrl?.let { go(it) }
             launchUrl = null
         }
@@ -257,15 +296,58 @@ open class BrowserActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        if(normal)current?.let { PlaybackService.release(this,it) }
         current?.awake(true)
         folderRefresh++
     }
+    fun audioChanged(p:Page,audible:Boolean) {
+        p.audible=audible
+        if(!audible && normal)PlaybackService.release(this,p)
+        if(audible && current!==p)p.pauseMedia()
+    }
+    private fun webCheckpoint(p:Page) {
+        if(!normal || p.engine!=null || Discovery.tab.isEmpty())return
+        val at=p.url
+        p.view.evaluateJavascript(Discovery.tab+"()") { raw ->
+            if(current!==p || p.url!=at || isDestroyed || resumed)return@evaluateJavascript
+            val state=runCatching { JSONArray(raw) }.getOrNull() ?: return@evaluateJavascript
+            p.checkpoint(state)
+            audioChanged(p,state.optBoolean(2))
+            if(p.audible && background) {
+                if(!PlaybackService.keep(this,p))p.pauseMedia()
+                // WebView has no Gecko media session delegate. Only check while a
+                // background sound is active, so the service can stop when it ends.
+                else lifecycleScope.launch {
+                    delay(4000)
+                    if(!resumed && current===p && p.audible && p.url==at)webCheckpoint(p)
+                }
+            }
+        }
+    }
     override fun onPause() {
-        current?.awake(false)
         resumed = false
+        if(normal)current?.let {
+            if(it.engine!=null)it.engine.checkpoint() else webCheckpoint(it)
+            if(background && it.audible && !PlaybackService.keep(this,it))it.pauseMedia()
+        }
         super.onPause()
     }
+    override fun onStop() {
+        current?.let {
+            if(!background || isFinishing || !it.audible) {
+                it.pauseMedia()
+                if(normal)PlaybackService.release(this,it)
+            }
+            if(it.engine!=null || !it.audible)it.awake(false)
+        }
+        super.onStop()
+    }
+    override fun onSaveInstanceState(outState:Bundle) {
+        super.onSaveInstanceState(outState)
+        saveTabs(outState)
+    }
     override fun onDestroy() {
+        if(normal)current?.let { PlaybackService.release(this,it) }
         dismissExtension()
         exitVideo()
         pages.forEach(Page::destroy)
@@ -309,12 +391,17 @@ open class BrowserActivity : ComponentActivity() {
         exitVideo()
         // A hidden video should not compete with the active player for the decoder.
         dismissExtension()
-        current?.takeIf { it.engine==null }?.view?.apply {
-            evaluateJavascript("document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused)e.pause()})",null)
-            onPause()
+        current?.let {
+            if(normal)PlaybackService.release(this,it)
+            it.pauseMedia()
+            it.awake(false)
         }
-        current?.engine?.activate(false)
         current = page
+        if(page!=null && page.deferred){
+            page.deferred=false
+            page.engine?.initialize(page)
+            navigate(page,page.url)
+        }
         if (resumed) page?.awake(true)
     }
     fun close(page: Page) {
@@ -323,19 +410,25 @@ open class BrowserActivity : ComponentActivity() {
         page.destroy()
         if (!normal && pages.isEmpty()) finish()
     }
+    private fun newPage(gecko:Boolean):Page {
+        if(!normal || !gecko)return makePage()
+        val tab=GeckoTab(this)
+        return Page(tab.widget,tab)
+    }
     fun go(text: String, new: Boolean = false) {
         if (!ready) return
         val requested = Policy.address(text) ?: return say("Enter an HTTPS address or search term")
         val url = if(new || current?.desktop!=true) Policy.mobileLink(requested) ?: requested else requested
         val p = if (new || current == null) {
             if (pages.size >= 10) { panel = Panel.TABS; return say("Close a tab to free memory") }
-            val next=if(normal && !light) {
-                val tab=GeckoTab(this)
-                Page(tab.widget,tab).also { tab.initialize(it) }
-            } else makePage()
+            val next=newPage(!light)
+            next.engine?.initialize(next)
             next.also { pages.add(it); select(it) }
         } else current!!
         panel = null
+        navigate(p,url)
+    }
+    private fun navigate(p:Page,url:String){
         if(p.engine!=null) {
             begin(p,url)
             p.failure=p.engineError
@@ -365,6 +458,12 @@ open class BrowserActivity : ComponentActivity() {
         }
     }
     private fun resetSources(p:Page,url:String) {
+        if(p.origin!=url){
+            p.position=0
+            p.scroll=0
+            p.resumePoint=null
+        }
+        audioChanged(p,false)
         if(Policy.videoId(p.origin)!=Policy.videoId(url)){
             p.playing=false
             p.toolbarPinned=false
@@ -372,6 +471,7 @@ open class BrowserActivity : ComponentActivity() {
         p.origin=url
         p.scanId++
         p.scanning=false
+        p.scanIssue=null
         p.siteAction=false
         p.hasPlayer=false
         p.media.clear()
@@ -441,30 +541,37 @@ open class BrowserActivity : ComponentActivity() {
     }
     fun scan(p: Page, explicit:Boolean=false) {
         if (!canSave || p.url.isBlank() || !pages.contains(p)) return
+        if (!explicit && p.scanning) return
         val at = p.origin
         val id=++p.scanId
         p.scanning=explicit
         if (explicit) {
-            p.surface.postDelayed({ if (p.scanId==id) p.scanning=false },if(Policy.theaterPage(at))6800 else 1800)
+            p.scanIssue=null
+            p.surface.postDelayed({
+                if (p.scanId==id && p.scanning && pages.contains(p)){
+                    p.scanId++
+                    p.scanning=false
+                    p.scanIssue=Discovery.Issue.TIMEOUT
+                }
+            },if(Policy.theaterPage(at))6800 else 2500)
         }
         if(p.engine!=null){p.engine.scan(id);return}
         if(explicit && p.playbackBridge && Policy.theaterPage(at)) {
             val fn=Discovery.snapshot.dropLast(2)
             p.view.evaluateJavascript("""
                 (()=>{const url=location.href;
-                Promise.resolve($fn(false,true)).then(sources=>{
-                    if(url===location.href)SecurePlayback.postMessage(JSON.stringify({url,sources,scanId:$id}));
+                Promise.resolve().then(()=>$fn(false,true)).catch(()=>[false,[],'',false,'incomplete']).then(sources=>{
+                    SecurePlayback.postMessage(JSON.stringify({url,sources,scanId:$id}));
                 });})()
             """.trimIndent(),null)
             return
         }
         p.view.evaluateJavascript(Discovery.snapshot) { raw ->
-            if (at!=p.origin || id!=p.scanId || !pages.contains(p)) return@evaluateJavascript
-            p.scanning=false
+            if (id!=p.scanId || !pages.contains(p)) return@evaluateJavascript
             runCatching { Discovery.decode(raw,at) }.onSuccess {
-                p.hasPlayer=it.hasPlayer
-                p.siteAction=it.siteAction
-                p.acceptSources(it.files,explicit)
+                p.acceptSources(it,explicit)
+            }.onFailure {
+                if(explicit){p.scanning=false;p.scanIssue=Discovery.Issue.INCOMPLETE}
             }
         }
     }
@@ -522,10 +629,7 @@ open class BrowserActivity : ComponentActivity() {
                 else if(p.scanning && event.optInt("scanId")==p.scanId && Policy.theaterPage(p.origin) &&
                         Policy.videoId(url)==Policy.videoId(p.origin)) {
                     val found=Discovery.decode(event.getJSONArray("sources").toString(),p.origin)
-                    p.scanning=false
-                    p.hasPlayer=found.hasPlayer
-                    p.siteAction=found.siteAction
-                    p.acceptSources(found.files,true)
+                    p.acceptSources(found,true)
                 }
             }
         }
@@ -580,6 +684,10 @@ open class BrowserActivity : ComponentActivity() {
             override fun onPageFinished(view: WebView,url: String) {
                 if (p.failure || url != view.url || Policy.https(url)==null) return
                 decorate(p,url)
+                p.resumePoint?.takeIf { it.url==url && Discovery.tab.isNotBlank() }?.let {
+                    p.resumePoint=null
+                    w.evaluateJavascript(Discovery.tab+"('restore',"+it.seconds+","+it.scroll+")",null)
+                }
                 if(canWatch && Policy.isYouTube(Uri.parse(url).host)) w.evaluateJavascript(Discovery.playback,null)
                 if (current===p && !Policy.isYouTube(Uri.parse(url).host)) scan(p)
                 recordHistory(p,url)

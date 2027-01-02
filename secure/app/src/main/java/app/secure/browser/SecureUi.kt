@@ -441,7 +441,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
         Entry(Icons.Rounded.VerifiedUser,"Site shield") { close(); a.panel=Panel.SHIELD }
         Entry(Icons.Rounded.Tune,"Privacy settings") { close(); a.panel=Panel.PRIVACY }
         if (!a.normal) Entry(Icons.Rounded.Close,"End session") { a.finish() }
-        Text("Secure   /   8.3 preview",Modifier.padding(12.dp),color=Silver,fontSize=13.sp)
+        Text("Secure   /   8.4 preview",Modifier.padding(12.dp),color=Silver,fontSize=13.sp)
     }
 }
 @Composable private fun Failure(a: BrowserActivity,p: Page) {

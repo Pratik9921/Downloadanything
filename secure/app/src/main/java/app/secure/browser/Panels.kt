@@ -114,6 +114,14 @@ import kotlinx.coroutines.*
                         }
                         Switch(checked=!a.light,onCheckedChange={a.useLight(!it)})
                     }
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end=12.dp,top=10.dp,bottom=14.dp)) {
+                            Text("Background playback",fontWeight=FontWeight.SemiBold)
+                            Text("Keep audio playing when you leave Secure. Some sites pause playback.",
+                                fontSize=13.sp,color=Silver)
+                        }
+                        Switch(checked=a.background,onCheckedChange=a::allowBackground)
+                    }
                     var remember by remember { mutableStateOf(a.prefs.getBoolean("historyOn",false)) }
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         Text("Save history on this phone",Modifier.weight(1f))
@@ -205,8 +213,13 @@ fun credits(a: BrowserActivity) {
             Text("Checking this page…",modifier=Modifier.padding(vertical=14.dp))
         } else {
             Text(when {
-                yt && p.siteAction -> "YouTube offers offline viewing for this page. It manages the saved copy inside YouTube."
-                yt -> "No complete MP4 or audio file is available here. For offline viewing, check Download in YouTube. For your own uploads, use Save to device in YouTube Studio."
+                yt && p.siteAction -> "Use YouTube’s Download button for offline viewing. YouTube decides which videos are eligible and keeps the copy in the app."
+                p.scanIssue==Discovery.Issue.TIMEOUT -> "The page took too long to respond. Let it finish loading, then check again."
+                p.scanIssue==Discovery.Issue.NETWORK -> "The site didn’t return the video details. Check your connection and try again."
+                p.scanIssue==Discovery.Issue.INCOMPLETE -> "Secure couldn’t verify this page. Reload it once and check again."
+                yt && !Policy.theaterPage(p.url) -> "Open a video or Short first, then tap Download."
+                yt && p.scanIssue==Discovery.Issue.UNAVAILABLE -> "YouTube didn’t make a downloadable file available. Check the video’s offline options in YouTube."
+                yt -> "No supported file found for this video. In YouTube, look for Download under the video or in More. Offline copies stay in YouTube."
                 items.isNotEmpty() -> "This player uses separate DASH tracks. Secure can save direct files and compatible HLS videos."
                 p.hasPlayer -> "A player is visible, but the site has not offered a complete media file."
                 else -> "No media found. Start the video, then check again or paste a direct file link."
@@ -214,7 +227,8 @@ fun credits(a: BrowserActivity) {
             Spacer(Modifier.height(16.dp))
             if (yt && p.siteAction) {
                 Action("Download in YouTube",Icons.Rounded.SmartDisplay,Modifier.fillMaxWidth()) { a.siteDownload(p) }
-            } else if (yt && a.normal) {
+            }
+            if (yt && a.normal) {
                 Action("Open in YouTube",Icons.Rounded.SmartDisplay,Modifier.fillMaxWidth()) {
                     val open=Intent(Intent.ACTION_VIEW,Uri.parse(p.url)).setPackage("com.google.android.youtube")
                     runCatching { a.startActivity(open); a.panel=null }.onFailure { a.say("YouTube app unavailable") }
@@ -224,7 +238,10 @@ fun credits(a: BrowserActivity) {
                     runCatching { a.startActivity(open);a.panel=null }.onFailure { a.go("https://studio.youtube.com/",true) }
                 }
             }
-            OutlinedButton(onClick={a.scan(p,true)},modifier=Modifier.fillMaxWidth()) { Text("Check again") }
+            val reload=p.scanIssue==Discovery.Issue.INCOMPLETE
+            OutlinedButton(onClick={if(reload){a.panel=null;p.reload()}else a.scan(p,true)},modifier=Modifier.fillMaxWidth()) {
+                Text(if(reload)"Reload page" else "Check again")
+            }
         }
         if(!p.scanning)Entry(Icons.Rounded.ContentPaste,"Paste a direct file link","HTTPS video, audio or HLS") {
             val clip=a.getSystemService(android.content.ClipboardManager::class.java).primaryClip

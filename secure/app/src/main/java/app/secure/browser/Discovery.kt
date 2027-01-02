@@ -8,12 +8,17 @@ object Discovery {
         private set
     var playback = ""
         private set
+    var tab = ""
+        private set
     fun load(context:android.content.Context) {
         playback=context.assets.open("secure-video/playback.js").bufferedReader().use { it.readText() }
         val script=context.assets.open("secure-video/inspect.js").bufferedReader().use { it.readText() }
         snapshot=script.substringAfter("= ").trim().removeSuffix(";")+"()"
+        tab=context.assets.open("secure-video/tab.js").bufferedReader().use { it.readText() }
+            .substringAfter("= ").trim().removeSuffix(";")
     }
-    data class Found(val hasPlayer:Boolean,val files:List<Media>,val siteAction:Boolean=false)
+    enum class Issue { TIMEOUT, NETWORK, INCOMPLETE, UNAVAILABLE }
+    data class Found(val hasPlayer:Boolean,val files:List<Media>,val siteAction:Boolean=false,val issue:Issue?=null)
     fun decode(raw: String, page:String=""): Found {
         val parsed=JSONArray(raw)
         val entries=parsed.getJSONArray(1)
@@ -32,6 +37,15 @@ object Discovery {
                 source?.let { add(it) }
             }
         }
-        return Found(parsed.optBoolean(0),media,parsed.optBoolean(3) && Policy.theaterPage(page))
+        val issue=when(parsed.optString(4)){
+            "timeout" -> Issue.TIMEOUT
+            "network" -> Issue.NETWORK
+            "incomplete" -> Issue.INCOMPLETE
+            "unavailable" -> Issue.UNAVAILABLE
+            else -> null
+        }
+        val current=Policy.videoId(page)
+        return Found(parsed.optBoolean(0),media,
+            parsed.optBoolean(3) && current!=null && current==parsed.optString(2),issue)
     }
 }

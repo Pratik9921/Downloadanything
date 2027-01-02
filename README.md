@@ -1,4 +1,4 @@
-# Secure 8.3 preview
+# Secure 8.4 preview
 
 [Browser features, privacy limits and build instructions](secure/README.md) · [Android source](secure/app/src/main) · [Native ad blocker](secure/shields)
 
