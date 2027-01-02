@@ -1,18 +1,17 @@
 plugins {
     id 'com.android.application'
-    id 'org.jetbrains.kotlin.android'
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 android {
     namespace 'app.secure.browser'
-    compileSdk 35
-    buildToolsVersion '35.0.0'
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    buildToolsVersion '37.0.0'
     defaultConfig {
-        applicationId 'app.secure.browser'
+        applicationId 'app.secure.browser.origin'
         minSdk 29
         targetSdk 35
-        versionCode 22
-        versionName '8.1-preview2'
+        versionCode 23
+        versionName '8.2-preview'
     }
     signingConfigs {
         preview {
@@ -37,14 +36,17 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = '17' }
-    sourceSets.main.assets.srcDirs += ['../../assets','build/filters']
+    // Keep extension translation directories such as _locales.
+    androidResources { ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~' }
+    sourceSets.main.assets.srcDirs += ['../../assets','build/filters','build/extensions']
     sourceSets.main.jniLibs.srcDirs += ["build/audio","build/shields"]
     packaging { jniLibs.useLegacyPackaging = true }
-    defaultConfig.ndk.abiFilters "arm64-v8a", "armeabi-v7a"
+    if (project.hasProperty("abi")) { defaultConfig.ndk.abiFilters project.property("abi") }
+    else { defaultConfig.ndk.abiFilters "arm64-v8a", "armeabi-v7a" }
     if (project.hasProperty("emulator")) { defaultConfig.ndk.abiFilters "x86_64" }
 }
 dependencies {
+    implementation 'org.mozilla.geckoview:geckoview:162.0.20261218144139'
     implementation 'net.java.dev.jna:jna:5.17.0@aar'
     implementation platform('androidx.compose:compose-bom:2024.12.01')
     implementation 'androidx.activity:activity-compose:1.9.3'
@@ -62,7 +64,7 @@ if (project.hasProperty("uiChecks")) {
     android.sourceSets.test.java.srcDirs += ['src/uiChecks/java']
     android.testOptions.unitTests.includeAndroidResources = true
     dependencies { testImplementation 'org.robolectric:robolectric:4.14.1' }
-    android.testOptions.unitTests.all {
+    tasks.withType(Test).configureEach {
         maxHeapSize = "1300m"
         if (System.getenv("ROBOLECTRIC_JARS")) {
             systemProperty 'robolectric.dependency.dir', System.getenv("ROBOLECTRIC_JARS")
@@ -73,3 +75,10 @@ if (project.hasProperty("uiChecks")) {
         }
     }
 }
+
+tasks.register('prepareUblock', Exec) {
+    inputs.file '../scripts/extension.py'
+    outputs.dir layout.buildDirectory.dir('extensions/ublock')
+    commandLine 'python3', '../scripts/extension.py'
+}
+tasks.named('preBuild').configure { dependsOn 'prepareUblock' }

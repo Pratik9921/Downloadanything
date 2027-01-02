@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Secure</string>
+    <string name="app_name">Secure 8.2</string>
     <color name="night">#0A0E14</color>
     <style name="SecureTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:colorAccent">#00D4AA</item>

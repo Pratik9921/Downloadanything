@@ -23,7 +23,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.10.2'
+          gradle-version: '9.9.4'
       - name: Set up Android SDK command line tools
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
@@ -31,7 +31,7 @@ jobs:
           accept-android-sdk-licenses: false
       - name: Install Android and Rust targets
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724"
+          sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "ndk;27.3.13750724"
           rustup toolchain install 1.90.0 --profile minimal --target aarch64-linux-android,armv7-linux-androideabi
           rustup override set 1.90.0
       - name: Compile filter data and native libraries
@@ -61,14 +61,14 @@ jobs:
           fi
           unset KEY_B64
           gradle :app:assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk Secure-8.1-preview.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Secure-8.1-preview.apk
-          sha256sum Secure-8.1-preview.apk > SHA256SUMS
+          cp app/build/outputs/apk/release/app-release.apk Secure-8.2-preview.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs Secure-8.2-preview.apk
+          sha256sum Secure-8.2-preview.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: Secure-8.1-preview
+          name: Secure-8.2-preview
           path: |
-            secure/Secure-8.1-preview.apk
+            secure/Secure-8.2-preview.apk
             secure/SHA256SUMS
           if-no-files-found: error
           retention-days: 30

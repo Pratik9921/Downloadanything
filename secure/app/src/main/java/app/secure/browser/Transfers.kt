@@ -95,7 +95,7 @@ object Transfers {
         }
         val title = Policy.fileName(p.title.ifBlank { Uri.parse(media.url).lastPathSegment.orEmpty().substringBeforeLast('.') })
         val job = JobInfo(UUID.randomUUID().toString(),title + "." + if(mp3)"mp3" else media.ext,
-            media.url,media.ext,p.view.settings.userAgentString,mp3,server=a.proxyServer)
+            media.url,media.ext,p.userAgent,mp3,server=a.proxyServer)
         rows.add(0,job)
         resume(a,job)
         a.panel = Panel.DOWNLOADS

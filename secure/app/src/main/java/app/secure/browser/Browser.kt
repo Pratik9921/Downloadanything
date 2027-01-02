@@ -27,7 +27,19 @@ class ProxyActivity : BrowserActivity()
 
 enum class Panel { TABS, SHIELD, MEDIA, DOWNLOADS, SAVED, PROXY, SHORTCUT, STATUS, PRIVACY, HISTORY }
 
-class Page(val view: WebView) {
+class Page(val surface: View, val engine: GeckoTab? = null) {
+    val view get() = surface as WebView
+    val userAgent get() = engine?.ua ?: view.settings.userAgentString
+    var engineReady by mutableStateOf(false)
+    var engineError by mutableStateOf(false)
+    var immersive by mutableStateOf(false)
+    var blockBadge by mutableStateOf("")
+    fun reload() { if(engine!=null) engine.reload() else view.reload() }
+    fun canBack() = engine?.back ?: view.canGoBack()
+    fun back() { if(engine!=null) engine.goBack() else view.goBack() }
+    fun awake(on:Boolean) {
+        if(engine!=null)engine.activate(on) else if(on)view.onResume() else view.onPause()
+    }
     var url by mutableStateOf("")
     var title by mutableStateOf("")
     var progress by mutableIntStateOf(0)
@@ -64,7 +76,8 @@ class Page(val view: WebView) {
         else if (item.detail.startsWith("Playing")) media[media.lastIndex]=item
     }
     fun destroy() {
-        (view.parent as? ViewGroup)?.removeView(view)
+        (surface.parent as? ViewGroup)?.removeView(surface)
+        if(engine!=null){engine.destroy();return}
         startScript?.remove()
         view.stopLoading()
         view.destroy()
@@ -81,6 +94,17 @@ open class BrowserActivity : ComponentActivity() {
     val pages = mutableStateListOf<Page>()
     var current by mutableStateOf<Page?>(null)
     var panel by mutableStateOf<Panel?>(null)
+    var extension by mutableStateOf<ExtensionPanel?>(null)
+    var light by mutableStateOf(false)
+    fun useLight(value:Boolean) {
+        light=value
+        prefs.edit().putBoolean("light",value).apply()
+    }
+    fun dismissExtension() {
+        val existing=extension ?: return
+        extension=null
+        existing.close()
+    }
     var full by mutableStateOf<View?>(null)
     var ready by mutableStateOf(false)
     var problem by mutableStateOf("")
@@ -130,11 +154,12 @@ open class BrowserActivity : ComponentActivity() {
         super.onCreate(state)
         enableEdgeToEdge()
         if (!normal) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        light=!normal || prefs.getBoolean("light",false)
         restore("saved", saved)
         restore("history", history)
         restore("dials",dials)
         if (!normal || !prefs.contains("dials")) dials.addAll(listOf(
-            Link("YouTube","https://m.youtube.com/"),Link("Instagram","https://www.instagram.com/"),
+            Link("YouTube",Policy.youtube),Link("Instagram","https://www.instagram.com/"),
             Link("Facebook","https://m.facebook.com/"),Link("X","https://x.com/"),
             Link("Pinterest","https://www.pinterest.com/"), Link("Reddit","https://www.reddit.com/"),
             Link("Google",Policy.google)))
@@ -199,22 +224,35 @@ open class BrowserActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        current?.view?.onResume()
+        current?.awake(true)
         folderRefresh++
     }
     override fun onPause() {
-        current?.view?.onPause()
+        current?.awake(false)
         resumed = false
         super.onPause()
     }
     override fun onDestroy() {
+        dismissExtension()
         exitVideo()
         pages.forEach(Page::destroy)
         pages.clear()
         profile?.let { name -> runCatching { ProfileStore.getInstance().deleteProfile(name) } }
         super.onDestroy()
     }
+    fun changeFull(p:Page,on:Boolean){
+        p.immersive=on
+        val controller=WindowCompat.getInsetsController(window,window.decorView)
+        if(on){
+            controller.systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else controller.show(WindowInsetsCompat.Type.systemBars())
+    }
     fun exitVideo() {
+        current?.takeIf { it.immersive }?.let {
+            it.engine?.exitFull()
+            changeFull(it,false)
+        }
         if (full == null) return
         full = null
         val cb = customCallback
@@ -237,12 +275,14 @@ open class BrowserActivity : ComponentActivity() {
         if (page === current) return
         exitVideo()
         // A hidden video should not compete with the active player for the decoder.
-        current?.view?.apply {
+        dismissExtension()
+        current?.takeIf { it.engine==null }?.view?.apply {
             evaluateJavascript("document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused)e.pause()})",null)
             onPause()
         }
+        current?.engine?.activate(false)
         current = page
-        if (resumed) page?.view?.onResume()
+        if (resumed) page?.awake(true)
     }
     fun close(page: Page) {
         pages.remove(page)
@@ -256,9 +296,19 @@ open class BrowserActivity : ComponentActivity() {
         val url = if(new || current?.desktop!=true) Policy.mobileLink(requested) ?: requested else requested
         val p = if (new || current == null) {
             if (pages.size >= 10) { panel = Panel.TABS; return say("Close a tab to free memory") }
-            makePage().also { pages.add(it); select(it) }
+            val next=if(normal && !light) {
+                val tab=GeckoTab(this)
+                Page(tab.widget,tab).also { tab.initialize(it) }
+            } else makePage()
+            next.also { pages.add(it); select(it) }
         } else current!!
         panel = null
+        if(p.engine!=null) {
+            begin(p,url)
+            p.failure=p.engineError
+            p.engine.load(url)
+            return
+        }
         prepare(p,url)
         begin(p, url)
         p.view.loadUrl(url)
@@ -290,13 +340,13 @@ open class BrowserActivity : ComponentActivity() {
         p.seen.clear()
         if (canSave) Policy.media(url)?.let(p::add)
     }
-    private fun begin(p: Page, url: String) {
+    fun begin(p: Page, url: String) {
         val host=Uri.parse(url).host.orEmpty().lowercase(Locale.ROOT)
         p.url = url
         p.title = ""
         p.failure = false
         p.injected=false
-        p.filtering = enabled(host)
+        p.filtering = p.engine!=null || enabled(host)
         p.networkShield=p.filtering
         resetSources(p,url)
     }
@@ -310,6 +360,7 @@ open class BrowserActivity : ComponentActivity() {
             && Shields.genericScript.isNotEmpty()) p.view.evaluateJavascript(Shields.genericScript,null)
     }
     fun toggleSite(p: Page) {
+        if(p.engine!=null) { if(p.engineReady)p.engine.openControls();return }
         val host = Uri.parse(p.url).host ?: return
         if (normal) prefs.edit().putBoolean("allow.$host",p.filtering).apply()
         p.filtering = !p.filtering
@@ -322,6 +373,7 @@ open class BrowserActivity : ComponentActivity() {
     private val temporaryAllow = mutableMapOf<String,Boolean>()
     fun desktop(p: Page) {
         p.desktop = !p.desktop
+        if(p.engine!=null) { p.engine.desktop(p.desktop);return }
         val settings = p.view.settings
         settings.userAgentString = if (p.desktop) WebSettings.getDefaultUserAgent(this)
             .replace(Regex("""\([^)]*Android[^)]*\)"""),"(X11; Linux x86_64)").replace(" Mobile","")
@@ -341,8 +393,9 @@ open class BrowserActivity : ComponentActivity() {
         val id=++p.scanId
         p.scanning=explicit
         if (explicit) {
-            p.view.postDelayed({ if (p.scanId==id) p.scanning=false },1800)
+            p.surface.postDelayed({ if (p.scanId==id) p.scanning=false },1800)
         }
+        if(p.engine!=null){p.engine.scan();return}
         p.view.evaluateJavascript(Discovery.snapshot) { raw ->
             if (at!=p.origin || id!=p.scanId || !pages.contains(p)) return@evaluateJavascript
             p.scanning=false
@@ -353,6 +406,18 @@ open class BrowserActivity : ComponentActivity() {
         }
     }
 
+    fun location(p:Page,url:String) {
+        if(p.url==url || Policy.https(url)==null)return
+        if (p.origin.substringBefore('#') != url.substringBefore('#')) resetSources(p,url)
+        p.url=url
+    }
+    fun recordHistory(p:Page,url:String) {
+        if (!normal || !prefs.getBoolean("historyOn",false) || Policy.https(url)==null || Policy.media(url)!=null) return
+        history.removeAll { it.url==url }
+        history.add(0,Link(p.title.ifEmpty { Uri.parse(url).host.orEmpty() },url))
+        while(history.size>80)history.removeAt(history.lastIndex)
+        persist("history",history)
+    }
     @SuppressLint("SetJavaScriptEnabled")
     private fun makePage(): Page {
         val w = WebView(this)
@@ -424,22 +489,14 @@ open class BrowserActivity : ComponentActivity() {
                 if (p.startHost != Uri.parse(url).host) prepare(p,url)
             }
             override fun doUpdateVisitedHistory(v: WebView,url: String,reload: Boolean) {
-                if (p.url != url && Policy.https(url)!=null) {
-                    if (p.origin.substringBefore('#') != url.substringBefore('#')) resetSources(p,url)
-                    p.url = url
-                }
+                location(p,url)
             }
             override fun onPageCommitVisible(view:WebView,url:String) { decorate(p,url) }
             override fun onPageFinished(view: WebView,url: String) {
                 if (p.failure || url != view.url || Policy.https(url)==null) return
                 decorate(p,url)
                 if (current===p && !Policy.isYouTube(Uri.parse(url).host)) scan(p)
-                if (normal && prefs.getBoolean("historyOn",false) && Policy.media(url)==null) {
-                    history.removeAll { it.url == url }
-                    history.add(0,Link(p.title.ifEmpty { Uri.parse(url).host.orEmpty() },url))
-                    while (history.size>80) history.removeAt(history.lastIndex)
-                    persist("history",history)
-                }
+                recordHistory(p,url)
             }
             override fun shouldInterceptRequest(view: WebView,r: WebResourceRequest): WebResourceResponse? {
                 val at = p.origin

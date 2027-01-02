@@ -11,10 +11,11 @@ class SecureApp : Application() {
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         val suffix = getProcessName().substringAfter(':', "")
-        if (suffix.isNotEmpty()) WebView.setDataDirectorySuffix(suffix)
+        if (suffix=="proxy" || suffix=="private") WebView.setDataDirectorySuffix(suffix)
     }
     override fun onCreate() {
         super.onCreate()
+        if (getProcessName() !in setOf(packageName,"$packageName:private","$packageName:proxy")) return
         CoroutineScope(Dispatchers.IO).launch { Shields.load(this@SecureApp) }
     }
 }
@@ -56,6 +57,7 @@ object Shields {
             System.loadLibrary("secure_shields")
             context.assets.open("network.dat").use { initialize(it.readBytes()) }
         }.getOrDefault(false)
+        Discovery.load(context)
         ready.complete(active)
         val css = hashMapOf<String, MutableList<String>>()
         val generic = linkedSetOf<String>()

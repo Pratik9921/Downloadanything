@@ -1,0 +1,13 @@
+{
+  "manifest_version": 2,
+  "name": "Secure media sources",
+  "version": "1.0.0",
+  "browser_specific_settings": {"gecko": {"id": "video@secure.browser"}},
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons"],
+  "content_scripts": [{
+    "matches": ["https://*/*"],
+    "js": ["inspect.js", "session.js"],
+    "run_at": "document_start",
+    "all_frames": false
+  }]
+}

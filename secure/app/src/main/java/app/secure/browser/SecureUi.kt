@@ -102,14 +102,16 @@ val BrowserActivity.hue: Color get() = when(mode) {
         val scope = rememberCoroutineScope()
         val page = a.current
         val full = a.full
+        val immersive=page?.immersive==true
         val keyboard = LocalSoftwareKeyboardController.current
         val focus = LocalFocusManager.current
         BackHandler(enabled=full!=null || drawer.isOpen || page!=null || a.panel!=null) {
             when {
-                full!=null -> a.exitVideo()
+                a.extension!=null -> a.dismissExtension()
+                full!=null || immersive -> a.exitVideo()
                 drawer.isOpen -> scope.launch { drawer.close() }
                 a.panel!=null -> a.panel=null
-                page!=null && page.view.canGoBack() -> page.view.goBack()
+                page!=null && page.canBack() -> page.back()
                 page!=null && !a.normal -> a.close(page)
                 else -> a.select(null)
             }
@@ -128,27 +130,35 @@ val BrowserActivity.hue: Color get() = when(mode) {
                         if (page == null) {
                             Box(Modifier.weight(1f)) { StartPage(a) }
                         } else {
-                            Row(Modifier.fillMaxWidth().padding(horizontal=4.dp,vertical=3.dp),
+                            if(!immersive) Row(Modifier.fillMaxWidth().padding(horizontal=4.dp,vertical=3.dp),
                                 verticalAlignment=Alignment.CenterVertically) {
                                 Glyph(Icons.Rounded.Menu,"Menu",action=::showDrawer)
                                 Box(Modifier.weight(1f)) { key(page) { Search(a,page) } }
                                 ShieldButton(a,page)
                             }
                             if (!a.normal) ModeLabel(a)
-                            if (page.progress in 1..99) LinearProgressIndicator(progress={page.progress/100f},
+                            if (!immersive && page.progress in 1..99) LinearProgressIndicator(progress={page.progress/100f},
                                 modifier=Modifier.fillMaxWidth().height(2.dp),trackColor=Surface1)
                             Box(Modifier.weight(1f).fillMaxWidth()) {
-                                key(page.view) {
+                                key(page.surface) {
                                     AndroidView(factory={
-                                        (page.view.parent as? ViewGroup)?.removeView(page.view)
-                                        page.view
+                                        (page.surface.parent as? ViewGroup)?.removeView(page.surface)
+                                        page.surface
                                     }, modifier=Modifier.fillMaxSize())
                                 }
+                                if(page.engine!=null && !page.engineReady && !page.engineError) {
+                                    Column(Modifier.fillMaxSize().background(Ink),horizontalAlignment=Alignment.CenterHorizontally,
+                                        verticalArrangement=Arrangement.Center){
+                                        CircularProgressIndicator(Modifier.size(28.dp),strokeWidth=2.dp)
+                                        Text("Starting uBlock Origin…",modifier=Modifier.padding(16.dp),color=Silver)
+                                    }
+                                }
                                 if (page.failure) Failure(a,page)
-                                if (a.canSave && !page.failure) key(page) { DownloadArrow(a,page) }
+                                if (!immersive && a.canSave && !page.failure && (page.engine==null || page.engineReady))
+                                    key(page) { DownloadArrow(a,page) }
                             }
                         }
-                        if (a.canSave) Transfers.active?.let { job ->
+                        if (!immersive && a.canSave) Transfers.active?.let { job ->
                             Row(Modifier.fillMaxWidth().background(Surface2).clickable { a.panel=Panel.DOWNLOADS }
                                 .padding(14.dp,10.dp),verticalAlignment=Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.Downloading,null,tint=Mint)
@@ -156,8 +166,10 @@ val BrowserActivity.hue: Color get() = when(mode) {
                                 Text(if(job.speed>0) a.pretty(job.speed)+"/s" else job.status,color=Mint,fontSize=12.sp)
                             }
                         }
-                        HorizontalDivider(color=Line.copy(.65f))
-                        NavBar(a,page,::showDrawer)
+                        if(!immersive) {
+                            HorizontalDivider(color=Line.copy(.65f))
+                            NavBar(a,page,::showDrawer)
+                        }
                     } else Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
                         if (a.problem.isEmpty()) CircularProgressIndicator()
                         else Column(Modifier.padding(32.dp),verticalArrangement=Arrangement.spacedBy(18.dp)) {
@@ -170,6 +182,18 @@ val BrowserActivity.hue: Color get() = when(mode) {
             }
             if (full != null) Box(Modifier.fillMaxSize().background(Color.Black)) {
                 AndroidView(factory={full}, modifier=Modifier.fillMaxSize())
+            }
+            val extension=a.extension
+            if(extension!=null && page?.engine!=null) key(extension) {
+                ModalBottomSheet(onDismissRequest={a.dismissExtension()},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),
+                    containerColor=Surface1,contentColor=White,dragHandle=null) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp), verticalAlignment=Alignment.CenterVertically){
+                        Text("uBlock Origin",fontSize=18.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+                        Glyph(Icons.Rounded.Settings,"uBlock settings") { page.engine.popup(true) }
+                        Glyph(Icons.Rounded.Close,"Close uBlock Origin") { a.dismissExtension() }
+                    }
+                    AndroidView(factory={extension.view},modifier=Modifier.fillMaxWidth().fillMaxHeight(.82f).navigationBarsPadding())
+                }
             }
             val panel = a.panel
             if (panel != null && full == null) key(panel) {
@@ -187,8 +211,13 @@ val BrowserActivity.hue: Color get() = when(mode) {
     Box(Modifier.size(48.dp),contentAlignment=Alignment.Center) {
         Glyph(if(p.filtering) Icons.Rounded.VerifiedUser else Icons.Rounded.Shield,
             "Site protection",if(p.filtering) accent else Silver) { a.panel=Panel.SHIELD }
-        if (p.filtering && p.displayedHits>0) Text(
-            if (p.displayedHits>99) "99+" else p.displayedHits.toString(),
+        val badge=if(p.engine!=null)p.blockBadge else when {
+            p.displayedHits>99 -> "99+"
+            p.displayedHits>0 -> p.displayedHits.toString()
+            else -> ""
+        }
+        if (p.filtering && badge.isNotBlank()) Text(
+            badge,
             fontSize=10.sp, lineHeight=12.sp,fontWeight=FontWeight.Bold,color=Ink,
             modifier=Modifier.align(Alignment.BottomEnd).padding(bottom=3.dp,end=2.dp)
                 .clip(CircleShape).background(accent).padding(horizontal=4.dp,vertical=1.dp))
@@ -200,11 +229,11 @@ val BrowserActivity.hue: Color get() = when(mode) {
         verticalAlignment=Alignment.CenterVertically) {
         if (p==null) Glyph(Icons.Rounded.Menu,"Menu",Silver,menu)
         else Glyph(Icons.AutoMirrored.Rounded.ArrowBack,"Back") {
-            if (p.view.canGoBack()) p.view.goBack() else a.select(null)
+            if (p.canBack()) p.back() else a.select(null)
         }
         if (p==null && !a.normal) Glyph(Icons.Rounded.VerifiedUser,"Shield",Silver) { a.panel=Panel.SHIELD }
         else if (p==null) Glyph(Icons.Rounded.Bookmarks,"Bookmarks",Silver) { a.panel=Panel.SAVED }
-        else Glyph(Icons.Rounded.Refresh,"Reload") { p.view.reload() }
+        else Glyph(Icons.Rounded.Refresh,"Reload") { p.reload() }
         Box(Modifier.size(46.dp).clip(CircleShape).background(accent.copy(.14f)),contentAlignment=Alignment.Center) {
             if (p==null) Glyph(Icons.Rounded.Home,"Home",accent) { a.select(null) }
             else if (a.canSave) Glyph(Icons.Rounded.FileDownload,"Find media",accent) { a.showMedia(p) }
@@ -288,7 +317,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
                 .padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
                 Icon(Icons.Rounded.VerifiedUser,null,tint=hue,modifier=Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (!a.shieldReady) "Basic shield" else if (a.normal) "Shield on" else if (a.proxy) "Proxy tab" else "Private tab",
+                Text(if (a.normal && !a.light) "uBlock Origin" else if (!a.shieldReady) "Basic shield" else if (a.normal) "Shield on" else if (a.proxy) "Proxy tab" else "Private tab",
                     color=hue,fontWeight=FontWeight.SemiBold,fontSize=13.sp)
             }
             Glyph(Icons.Rounded.Tune,"Browser settings",Silver) { a.panel=Panel.PRIVACY }
@@ -369,7 +398,7 @@ val BrowserActivity.hue: Color get() = when(mode) {
         }
         Entry(Icons.Rounded.Home,"Start page") { close(); a.select(null) }
         Entry(Icons.Rounded.Search,"Google Search") { close(); a.go(Policy.google,true) }
-        Entry(Icons.Rounded.SmartDisplay,"YouTube") { close(); a.go("https://m.youtube.com/",true) }
+        Entry(Icons.Rounded.SmartDisplay,"YouTube") { close(); a.go(Policy.youtube,true) }
         if (a.proxy) Entry(Icons.Rounded.Public,"Google in normal tab","Leave proxy mode") { close();a.normalGoogle() }
         if (a.canSave) Entry(Icons.Rounded.FileDownload,"Downloads") { close(); a.panel=Panel.DOWNLOADS }
         Entry(Icons.Rounded.Tab,"Open tabs") { close(); a.panel=Panel.TABS }
@@ -393,17 +422,27 @@ val BrowserActivity.hue: Color get() = when(mode) {
         Entry(Icons.Rounded.VerifiedUser,"Site shield") { close(); a.panel=Panel.SHIELD }
         Entry(Icons.Rounded.Tune,"Privacy settings") { close(); a.panel=Panel.PRIVACY }
         if (!a.normal) Entry(Icons.Rounded.Close,"End session") { a.finish() }
-        Text("Secure   /   8.1 preview",Modifier.padding(12.dp),color=Silver,fontSize=13.sp)
+        Text("Secure   /   8.2 preview",Modifier.padding(12.dp),color=Silver,fontSize=13.sp)
     }
 }
 @Composable private fun Failure(a: BrowserActivity,p: Page) {
     Column(Modifier.fillMaxSize().background(Ink).padding(24.dp),verticalArrangement=Arrangement.Center) {
         Icon(Icons.Rounded.CloudOff,null,tint=accent,modifier=Modifier.size(42.dp))
         Spacer(Modifier.height(18.dp))
+        if(p.engineError) {
+            Text("uBlock Origin could not start",fontSize=22.sp,fontWeight=FontWeight.Bold)
+            Text("You can switch to WebView for new tabs. Its basic shield uses different rules.",color=Silver,modifier=Modifier.padding(vertical=14.dp))
+            Action("Switch to WebView",Icons.Rounded.OpenInBrowser) {
+                a.useLight(true)
+                a.close(p)
+                a.go(p.url,true)
+            }
+            return@Column
+        }
         Text("Page unavailable",fontSize=25.sp,fontWeight=FontWeight.Bold)
         Text(if (a.proxy) "Check your proxy address and connection." else "Check the address and your connection.",
             color=Silver,modifier=Modifier.padding(vertical=14.dp))
-        Action("Try again",Icons.Rounded.Refresh) { p.failure=false; p.view.reload() }
+        Action("Try again",Icons.Rounded.Refresh) { p.failure=false; p.reload() }
         if (a.normal) TextButton(onClick={a.openProxy(p.url)}) { Text("Open in proxy tab") }
         if (a.proxy) TextButton(onClick={a.normalGoogle()}) { Text("Open Google in a normal tab") }
     }

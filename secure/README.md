@@ -1,11 +1,13 @@
-# Secure 8.1 preview
+# Secure 8.2 preview
 
-Secure is an Android 10+ video browser. The app installs alongside LocalClip with the application ID **app.secure.browser**. The new Gradle module lives here. The repository's original src, build.sh, manifest and tests are retained for the 7.2 build and do not run inside Secure.
+Secure is an Android 10+ video browser. The app installs alongside LocalClip and Secure 8.1 with the application ID **app.secure.browser.origin**. Bookmarks, settings, cookies and folder permissions are separate. The new Gradle module lives here. The repository's original src, build.sh, manifest and tests are retained for the 7.2 build and do not run inside Secure.
 
 ## Try it
 
 - Enter an HTTPS URL or search with Google. Use the menu to open YouTube's mobile site. Tap the counter to switch tabs. Home leaves the current tab open.
-- The shield shows blocked request counts for the current tab. Disable it per site if a page breaks. The browser runs a bundled Brave adblock-rust engine with the repository's existing EasyList, EasyPrivacy and uAssets subsets. Site rules hide common banners and sponsored cards. On most sites, the browser adds generic class and ID rules when the page is idle. YouTube uses lighter site-specific rules to reduce work while watching. Some in-stream promotions and first-party ads can remain.
+- Regular tabs default to Mozilla GeckoView and the full uBlock Origin Firefox extension. The browser waits for the two built-in extensions to start before opening the first normal site. uBlock may download filter updates. Open the shield to manage site blocking and filter lists. Some in-stream ads may remain.
+- The YouTube shortcut opens https://m.youtube.com/ directly with the default mobile user agent. The site supplies the layout and video controls. Secure does not inject a replacement player, resize videos or force zoom.
+- Turn off **uBlock Origin for new tabs** in browser settings to use Android WebView with Brave adblock-rust. Existing tabs stay open with their own engine. Private and proxy sessions always use WebView, preserving isolated storage and proxy routing. Each engine uses its own site logins.
 - The small red **↓** on the right of a normal or proxy page opens the download sheet. Drag it up or down to move it. The green dot indicates a potential source, before the server and format checks. Exit fullscreen to see the button. Private tabs do not save files.
 - Tap the arrow to check the current page, including players loaded after navigation. Choose a file and tap **Download** or convert a supported audio track to **MP3** on this device. Download only material you have permission to save. The app saves direct HTTPS files and some finite, unencrypted HLS playlists with video and audio together on one origin. It preserves the source container, TS or fragmented MP4. Paused HLS jobs restart.
 - Secure does not forward session cookies or decrypt streams. Live video, separate tracks, DASH, restricted files, expiring URLs and players with only blob sources may offer no usable file. The app skips YouTube playback fragments. In a normal tab, use **Open in YouTube** for the site's offline option when available.
@@ -14,15 +16,15 @@ Secure is an Android 10+ video browser. The app installs alongside LocalClip wit
 
 ## Privacy and limits
 
-- The app keeps local history off initially. Bookmarks and unfinished download addresses are stored in app-private storage. Completed downloads drop the saved source address. WebView may store site data. Search and browsing still contact third parties.
+- The app keeps local history off initially. Bookmarks and unfinished download addresses are stored in app-private storage. Completed downloads drop the saved source address. Both engines may store site data. Search and browsing still contact third parties.
 - Private tabs require Android System WebView multi-profile support. They use a separate WebView data directory, a per-session profile, no app history and a screenshot restriction. Profile deletion is attempted on close and on the next session. This is not a guarantee of forensic erasure.
 - In **Proxy tab**, enter a query or address. **Go in normal tab** uses your ordinary internet connection. With no query, **Open Google** takes you to Google's homepage. Neither action requires a server.
 - To route requests through your own trusted HTTP proxy, supply its host and port and select **Open through proxy**. That window uses a separate process. Navigation waits for WebKit to accept the override. Its file queue uses the configured server and has no automatic direct fallback. **Google in normal tab** explicitly leaves the proxy. No relay or proxy credentials are bundled. This feature cannot hide all device traffic or guarantee anonymity, non-HTTP routing or access to any particular site.
-- The Android app requests no broad storage, location, microphone or camera permissions. HTTPS, third-party cookie restrictions and Safe Browsing are enabled. No JavaScript-to-native bridge, remote script updates or background clipboard monitoring.
+- The Android app requests no broad storage, location, microphone or camera permissions. HTTPS, third-party cookie restrictions and Safe Browsing are enabled. The media extension uses a session-scoped native port for media metadata on top-level HTTPS pages. Web pages have no access to the extension port. The app does not monitor the clipboard in the background.
 
 ## Build from the repository root
 
-Linux x86-64, JDK 17, Gradle 8.10.2, Android SDK 35 with build tools 35.0.0, Android NDK r27d (27.3.13750724) and Rust 1.90.0. The CI workflow shows the full setup. Run the native preparation scripts again after a Gradle clean.
+Linux x86-64, JDK 17, Gradle 9.9.4, Android SDK 37.2 with build tools 37.0.0, Python 3 and curl, Android NDK r27d (27.3.13750724) and Rust 1.90.0. The CI workflow shows the full setup. Run the native preparation scripts again after a Gradle clean.
 
     cd secure
     rustup override set 1.90.0
@@ -31,7 +33,9 @@ Linux x86-64, JDK 17, Gradle 8.10.2, Android SDK 35 with build tools 35.0.0, And
     bash scripts/shields.sh
     bash scripts/audio.sh
     gradle :app:testReleaseUnitTest :app:assembleRelease
-    "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+    "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+
+Gradle runs scripts/extension.py to verify the pinned Mozilla archive by SHA-256 and unpack uBlock Origin with its original sources and license. Use -Pabi=arm64-v8a to build a smaller ARM64 APK. The default build includes both ARM targets. There is no need to install Firefox separately.
 
 To use your own signing identity set SECURE_KEYSTORE to an absolute path and provide SECURE_STORE_PASS, SECURE_ALIAS and SECURE_KEY_PASS in the environment. CI uses SECURE_KEYSTORE_BASE64 for the encoded keystore. Without signing secrets it produces test builds with a temporary debug identity. Different signing identities cannot update one another. Keep production signing keys outside source control.
 
@@ -43,4 +47,4 @@ Optional Android framework smoke test from this directory
 
     gradle -PuiChecks :app:testDebugUnitTest
 
-This exercises the activity, tabs, red arrow before and after detection, site shield toggle, bookmarks and sheets in Robolectric. It writes images under app/build/reports/secure. Use real devices to check site playback, SAF grants and network routing. For a native shield on the Linux test host build the host library with cargo build --release --lib --locked inside shields and set SHIELDS_HOST_LIB to the absolute path to shields/target/release.
+The simulated UI test uses the WebView setting after checking the default engine and YouTube URL. It exercises the activity, tabs, red arrow before and after detection, site shield toggle, bookmarks and sheets in Robolectric. It writes images under app/build/reports/secure. Use real devices to check site playback, SAF grants and network routing. For a native shield on the Linux test host build the host library with cargo build --release --lib --locked inside shields and set SHIELDS_HOST_LIB to the absolute path to shields/target/release.

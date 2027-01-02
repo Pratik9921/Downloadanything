@@ -1,6 +1,18 @@
-Secure browser 8.1 preview. The old 7.2 app is outside this Gradle build.
+Secure browser 8.2 preview. The old 7.2 app is outside this Gradle build.
 
-Network filtering uses Brave adblock-rust 0.14.0 (MPL 2.0).
+Normal tabs use GeckoView 162.0.20261218144139 (MPL 2.0).
+Mozilla build and source revision
+https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview/162.0.20261218144139/
+https://hg.mozilla.org/releases/mozilla-release/rev/b9752a64d66f3a56ba7c6ae2811da23650f41a50
+https://www.mozilla.org/MPL/2.0/
+
+uBlock Origin 1.78.2 by Raymond Hill and contributors (GPLv3)
+This independent build includes the original extension files from Mozilla Add-ons. Its license is bundled as ublock/LICENSE.txt.
+https://addons.mozilla.org/firefox/addon/ublock-origin/
+https://github.com/gorhill/uBlock/tree/1.78.2
+https://github.com/uBlockOrigin/uAssets
+
+WebView filtering uses Brave adblock-rust 0.14.0 (MPL 2.0).
 https://github.com/brave/adblock-rust
 
 Rule subsets from EasyList and EasyPrivacy (GPLv3 / CC BY-SA 3.0), uBlock Origin uAssets (GPLv3) and Peter Lowe's server list. See Credits.txt and the original lists in the project.

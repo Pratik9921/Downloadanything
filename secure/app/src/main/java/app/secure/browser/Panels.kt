@@ -67,6 +67,24 @@ import kotlinx.coroutines.*
                 if (!bookmarks && list.isNotEmpty()) TextButton(onClick={list.clear(); a.persist(key,list)}) { Text("Clear history") }
             }
             Panel.SHIELD -> {
+                if (p?.engine!=null || (p==null && !a.light)) {
+                    Heading("uBlock Origin",if (p==null) "Built into normal tabs" else Uri.parse(p.url).host.orEmpty())
+                    Text(when {
+                        p==null -> "New normal tabs use Firefox’s GeckoView with uBlock Origin. Private and proxy tabs use WebView protection."
+                        p.engineError -> "Extension startup failed. Use browser settings to change engines."
+                        !p.engineReady -> "Starting uBlock Origin…"
+                        else -> "Manage this site with the extension. Some video ads may still play."
+                    },color=Silver,lineHeight=21.sp)
+                    if(p?.engineReady==true) {
+                        Spacer(Modifier.height(16.dp))
+                        Action("Open uBlock Origin",Icons.Rounded.VerifiedUser,Modifier.fillMaxWidth()) {
+                            p.engine?.openControls()
+                        }
+                        Entry(Icons.Rounded.Tune,"Filter lists and settings") { p.engine?.popup(true) }
+                    }
+                    Entry(Icons.Rounded.Security,"Browser settings") { a.panel=Panel.PRIVACY }
+                    return@Column
+                }
                 Heading("Site shield",if(p==null)"Blocks known ad and tracker requests in this browser."
                 else Uri.parse(p.url).host.orEmpty())
                 Row(Modifier.fillMaxWidth().clip(Round).background(accent.copy(.08f)).padding(16.dp),
@@ -88,6 +106,14 @@ import kotlinx.coroutines.*
             Panel.PRIVACY -> {
                 Heading("Privacy", "HTTPS only. Third-party cookies, camera, microphone and location are disabled. No app analytics.")
                 if (a.normal) {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end=12.dp,top=12.dp,bottom=12.dp)) {
+                            Text("uBlock Origin for new tabs",fontWeight=FontWeight.SemiBold)
+                            Text(if(a.light) "WebView with basic shield" else "GeckoView · separate site logins",
+                                fontSize=13.sp,color=Silver)
+                        }
+                        Switch(checked=!a.light,onCheckedChange={a.useLight(!it)})
+                    }
                     var remember by remember { mutableStateOf(a.prefs.getBoolean("historyOn",false)) }
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         Text("Save history on this phone",Modifier.weight(1f))
@@ -103,7 +129,8 @@ import kotlinx.coroutines.*
                     if(ask) AlertDialog(onDismissRequest={ask=false},title={Text("Clear browsing data?")},
                         text={Text("This signs you out of sites in normal tabs. Your bookmarks and downloads stay.")},confirmButton={
                             TextButton(onClick={
-                                a.current?.view?.clearCache(true)
+                                (a.current?.surface as? android.webkit.WebView)?.clearCache(true)
+                                GeckoEngine.clear(a)
                                 a.pages.toList().forEach(a::close)
                                 android.webkit.CookieManager.getInstance().removeAllCookies(null)
                                 android.webkit.WebStorage.getInstance().deleteAllData()

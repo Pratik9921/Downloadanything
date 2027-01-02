@@ -47,6 +47,8 @@ class RenderTest {
         }
         capture("home")
         check(a.ready)
+        check(!a.light && a.dials.first().url=="https://m.youtube.com/")
+        a.useLight(true) // Robolectric has no Android Gecko native runtime.
         a.go("https://example.org/article")
         capture("player-before-detection")
         check(a.current!!.media.isEmpty())
